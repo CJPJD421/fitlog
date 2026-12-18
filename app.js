@@ -1,0 +1,2646 @@
+/**
+ * FitLog PWA - Step 2 Main Script
+ * Handles LocalStorage data management, UI tab switching, date navigation,
+ * calorie/macro calculation, food log CRUD, daily repeat auto-logging,
+ * OFF/USDA food search with country filter, barcode scanner with camera lifecycle,
+ * Custom Meal / Recipe Builder, and JSON import/export backup.
+ */
+
+const STORAGE_KEY = 'fitlog_data_v1';
+
+// Default App State Structure
+const defaultData = {
+  targets: {
+    calories: 2000,
+    protein: 150,
+    carbs: 200,
+    fat: 65
+  },
+  settings: {
+    country: 'United States',
+    usdaApiKey: ''
+  },
+  initializedDates: {},
+  repeats: [],
+  customMeals: [],
+  customExercises: [],
+  routines: [],
+  workoutHistory: [],
+  exerciseStats: {},
+  logs: {}
+};
+
+let appData = { ...defaultData };
+let currentDateStr = getTodayDateStr();
+
+// Modal & Selection State
+let addFoodModalMode = 'dailyLog'; // 'dailyLog' | 'mealBuilder'
+let selectedSearchItem = null;
+let selectedBarcodeItem = null;
+let currentMealIngredients = [];
+
+// Scanner state
+let html5QrCodeInstance = null;
+let isScannerRunning = false;
+
+// Step 3 Workout State
+let repdbExerciseLibrary = [];
+let animationInterval = null;
+let activeWorkout = null;
+let activeWorkoutTimerInterval = null;
+let restTimerEndTime = null;
+let restTimerInterval = null;
+let currentEditingRoutineId = null;
+let currentEditingRoutineExercises = [];
+let exercisePickerCallback = null;
+let calendarYear = new Date().getFullYear();
+let calendarMonth = new Date().getMonth();
+let selectedCalendarDateStr = null;
+
+// --- Initialization ---
+document.addEventListener('DOMContentLoaded', async () => {
+  loadData();
+  initDate();
+  setupTabNavigation();
+  setupDateControls();
+  setupFormsAndCalculators();
+  setupRepeatsAndMyMealsSections();
+  setupBackupHandlers();
+  setupModals();
+  setupModalTabs();
+  setupFoodSearch();
+  setupBarcodeScanner();
+  setupCustomMealBuilder();
+
+  // Step 3 Workout Setup
+  await loadExerciseLibrary();
+  setupWorkoutSubtabs();
+  setupWorkoutHandlers();
+
+  // Initial check & render for current date
+  checkAndInitializeDateRepeats(currentDateStr);
+  renderAll();
+});
+
+// Clean up animations / timers when app becomes hidden
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    stopExerciseAnimation();
+  } else {
+    if (restTimerEndTime) {
+      updateRestTimerDisplay();
+    }
+  }
+});
+
+// Helper: Format date as YYYY-MM-DD in local time
+function getTodayDateStr() {
+  const d = new Date();
+  return formatDateToStr(d);
+}
+
+function formatDateToStr(dateObj) {
+  const year = dateObj.getFullYear();
+  const month = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const day = String(dateObj.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+// Format date string for user friendly display
+function getFriendlyDateLabel(dateStr) {
+  const today = getTodayDateStr();
+  const d = new Date(dateStr + 'T00:00:00');
+  
+  // Calculate relative day diff
+  const todayDate = new Date(today + 'T00:00:00');
+  const diffTime = d.getTime() - todayDate.getTime();
+  const diffDays = Math.round(diffTime / (1000 * 3600 * 24));
+
+  const options = { weekday: 'short', month: 'short', day: 'numeric' };
+  const formatted = d.toLocaleDateString(undefined, options);
+
+  if (diffDays === 0) return `Today, ${formatted}`;
+  if (diffDays === -1) return `Yesterday, ${formatted}`;
+  if (diffDays === 1) return `Tomorrow, ${formatted}`;
+  return formatted;
+}
+
+// --- Data Persistence ---
+function loadData() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      appData = {
+        targets: { ...defaultData.targets, ...parsed.targets },
+        settings: { ...defaultData.settings, ...parsed.settings },
+        initializedDates: parsed.initializedDates || {},
+        repeats: parsed.repeats || [],
+        customMeals: parsed.customMeals || [],
+        customExercises: parsed.customExercises || [],
+        routines: parsed.routines || [],
+        workoutHistory: parsed.workoutHistory || [],
+        exerciseStats: parsed.exerciseStats || {},
+        logs: parsed.logs || {}
+      };
+    } else {
+      saveData();
+    }
+  } catch (e) {
+    console.error('Failed to load local storage data:', e);
+    appData = { ...defaultData };
+  }
+}
+
+function saveData() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(appData));
+  } catch (e) {
+    console.error('Failed to save to local storage:', e);
+    showToast('Failed to save data. LocalStorage might be full.');
+  }
+}
+
+// --- Date Repeats Logic ---
+function checkAndInitializeDateRepeats(dateStr) {
+  if (!appData.initializedDates[dateStr]) {
+    if (!appData.logs[dateStr]) {
+      appData.logs[dateStr] = [];
+    }
+
+    // Auto-insert all active repeat items into this day's log ONCE
+    if (appData.repeats && appData.repeats.length > 0) {
+      appData.repeats.forEach(rep => {
+        appData.logs[dateStr].push({
+          id: 'food_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+          name: rep.name,
+          mealSlot: rep.mealSlot || 'Snacks',
+          calories: Number(rep.calories) || 0,
+          protein: Number(rep.protein) || 0,
+          carbs: Number(rep.carbs) || 0,
+          fat: Number(rep.fat) || 0,
+          grams: Number(rep.grams) || 0,
+          isRepeat: true
+        });
+      });
+    }
+
+    appData.initializedDates[dateStr] = true;
+    saveData();
+  }
+}
+
+// --- Date Switcher ---
+function initDate() {
+  const datePickerInput = document.getElementById('date-picker-input');
+  if (datePickerInput) {
+    datePickerInput.value = currentDateStr;
+  }
+}
+
+function setupDateControls() {
+  const prevBtn = document.getElementById('prev-date-btn');
+  const nextBtn = document.getElementById('next-date-btn');
+  const datePickerInput = document.getElementById('date-picker-input');
+  const todayJumpBtn = document.getElementById('today-jump-btn');
+
+  prevBtn.addEventListener('click', () => {
+    changeDateOffset(-1);
+  });
+
+  nextBtn.addEventListener('click', () => {
+    changeDateOffset(1);
+  });
+
+  todayJumpBtn.addEventListener('click', () => {
+    currentDateStr = getTodayDateStr();
+    onDateChanged();
+  });
+
+  datePickerInput.addEventListener('change', (e) => {
+    if (e.target.value) {
+      currentDateStr = e.target.value;
+      onDateChanged();
+    }
+  });
+}
+
+function changeDateOffset(offsetDays) {
+  const cur = new Date(currentDateStr + 'T00:00:00');
+  cur.setDate(cur.getDate() + offsetDays);
+  currentDateStr = formatDateToStr(cur);
+  onDateChanged();
+}
+
+function onDateChanged() {
+  document.getElementById('date-picker-input').value = currentDateStr;
+  checkAndInitializeDateRepeats(currentDateStr);
+  renderAll();
+}
+
+// --- Tab Navigation ---
+function setupTabNavigation() {
+  const tabButtons = document.querySelectorAll('.nav-tab');
+  const headerTitle = document.getElementById('header-title');
+
+  tabButtons.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const targetTabId = btn.dataset.tab;
+
+      // Update active nav button
+      tabButtons.forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+
+      // Update tab content view
+      document.querySelectorAll('.tab-content').forEach(tab => {
+        tab.classList.remove('active');
+      });
+      const targetContent = document.getElementById(targetTabId);
+      if (targetContent) {
+        targetContent.classList.add('active');
+      }
+
+      // Update Header Title
+      if (targetTabId === 'nutrition-tab') headerTitle.textContent = 'Nutrition';
+      else if (targetTabId === 'workouts-tab') headerTitle.textContent = 'Workouts';
+      else if (targetTabId === 'settings-tab') headerTitle.textContent = 'Settings';
+
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  });
+}
+
+// --- Render Functions ---
+function renderAll() {
+  renderDateDisplay();
+  renderDashboard();
+  renderMealLists();
+  renderRepeatsList();
+  renderMyMealsList();
+  renderSettingsInputs();
+
+  // Step 3 Render Workouts
+  renderRoutinesList();
+  renderWorkoutCalendar();
+  renderRecentWorkoutsList();
+}
+
+function renderDateDisplay() {
+  const dateText = document.getElementById('date-text');
+  if (dateText) {
+    dateText.textContent = getFriendlyDateLabel(currentDateStr);
+  }
+}
+
+function renderDashboard() {
+  const logs = appData.logs[currentDateStr] || [];
+  const targets = appData.targets;
+
+  let totalCal = 0;
+  let totalProtein = 0;
+  let totalCarbs = 0;
+  let totalFat = 0;
+
+  logs.forEach(item => {
+    totalCal += Number(item.calories) || 0;
+    totalProtein += Number(item.protein) || 0;
+    totalCarbs += Number(item.carbs) || 0;
+    totalFat += Number(item.fat) || 0;
+  });
+
+  // Round totals
+  totalCal = Math.round(totalCal);
+  totalProtein = Math.round(totalProtein * 10) / 10;
+  totalCarbs = Math.round(totalCarbs * 10) / 10;
+  totalFat = Math.round(totalFat * 10) / 10;
+
+  // Calories Progress
+  const calSummaryText = document.getElementById('cal-summary-text');
+  const calProgressBar = document.getElementById('cal-progress-bar');
+  const calStatusText = document.getElementById('cal-status-text');
+
+  calSummaryText.textContent = `${totalCal} / ${targets.calories} kcal`;
+  const calPct = Math.min(Math.round((totalCal / targets.calories) * 100), 100);
+  calProgressBar.style.width = `${calPct}%`;
+  
+  if (totalCal > targets.calories) {
+    calProgressBar.classList.add('exceeded-fill');
+    calStatusText.textContent = `${totalCal - targets.calories} kcal over target`;
+    calStatusText.style.color = 'var(--danger)';
+  } else {
+    calProgressBar.classList.remove('exceeded-fill');
+    calStatusText.textContent = `${targets.calories - totalCal} kcal left`;
+    calStatusText.style.color = 'var(--text-muted)';
+  }
+
+  // Helper macro bar updater
+  updateMacroProgress('protein', totalProtein, targets.protein, 'g');
+  updateMacroProgress('carbs', totalCarbs, targets.carbs, 'g');
+  updateMacroProgress('fat', totalFat, targets.fat, 'g');
+}
+
+function updateMacroProgress(macroName, val, target, unit) {
+  const valText = document.getElementById(`${macroName}-val-text`);
+  const progressBar = document.getElementById(`${macroName}-progress-bar`);
+  const statusText = document.getElementById(`${macroName}-status-text`);
+
+  valText.textContent = `${val} / ${target}${unit}`;
+  const pct = Math.min(Math.round((val / target) * 100), 100);
+  progressBar.style.width = `${pct}%`;
+
+  if (val > target) {
+    progressBar.classList.add('exceeded-fill');
+    statusText.textContent = `${(val - target).toFixed(1)}${unit} over`;
+    statusText.style.color = 'var(--danger)';
+  } else {
+    progressBar.classList.remove('exceeded-fill');
+    statusText.textContent = `${(target - val).toFixed(1)}${unit} left`;
+    statusText.style.color = 'var(--text-muted)';
+  }
+}
+
+function renderMealLists() {
+  const logs = appData.logs[currentDateStr] || [];
+  const meals = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
+
+  meals.forEach(meal => {
+    const listEl = document.getElementById(`${meal.toLowerCase()}-food-list`);
+    const totalCalEl = document.getElementById(`${meal.toLowerCase()}-cal-total`);
+    if (!listEl) return;
+
+    listEl.innerHTML = '';
+    const mealItems = logs.filter(item => (item.mealSlot || 'Snacks') === meal);
+    let mealCalSum = 0;
+
+    mealItems.forEach(item => {
+      mealCalSum += Number(item.calories) || 0;
+
+      const li = document.createElement('li');
+      li.className = 'food-item';
+      li.innerHTML = `
+        <div class="food-details">
+          <div class="food-main">
+            <span>${escapeHtml(item.name)}</span>
+            ${item.grams ? `<span class="food-grams">(${item.grams}g)</span>` : ''}
+          </div>
+          <div class="food-sub">
+            <span>P: ${item.protein}g</span>
+            <span>C: ${item.carbs}g</span>
+            <span>F: ${item.fat}g</span>
+          </div>
+        </div>
+        <div class="food-right">
+          <span class="food-cal">${Math.round(item.calories)} kcal</span>
+          <button class="delete-btn" data-id="${item.id}" aria-label="Delete item">
+            <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none">
+              <polyline points="3 6 5 6 21 6"></polyline>
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+            </svg>
+          </button>
+        </div>
+      `;
+
+      // Single item delete click handler
+      li.querySelector('.delete-btn').addEventListener('click', () => {
+        deleteFoodEntry(item.id);
+      });
+
+      listEl.appendChild(li);
+    });
+
+    totalCalEl.textContent = `${Math.round(mealCalSum)} kcal`;
+  });
+}
+
+function renderRepeatsList() {
+  const repeatsList = document.getElementById('repeats-list');
+  const countBadge = document.getElementById('repeats-count-badge');
+  if (!repeatsList) return;
+
+  const repeats = appData.repeats || [];
+  countBadge.textContent = repeats.length;
+  repeatsList.innerHTML = '';
+
+  if (repeats.length === 0) {
+    repeatsList.innerHTML = '<p class="section-desc" style="font-style: italic;">No daily repeat templates configured yet.</p>';
+    return;
+  }
+
+  repeats.forEach(rep => {
+    const row = document.createElement('div');
+    row.className = 'repeat-item-row';
+    row.innerHTML = `
+      <div class="repeat-info">
+        <span class="repeat-name">${escapeHtml(rep.name)} (${rep.mealSlot || 'Snacks'})</span>
+        <span class="repeat-meta">${rep.calories} kcal | P: ${rep.protein}g C: ${rep.carbs}g F: ${rep.fat}g ${rep.grams ? `| ${rep.grams}g` : ''}</span>
+      </div>
+      <button class="delete-btn" data-id="${rep.id}" aria-label="Delete repeat template">
+        <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none">
+          <polyline points="3 6 5 6 21 6"></polyline>
+          <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+        </svg>
+      </button>
+    `;
+
+    row.querySelector('.delete-btn').addEventListener('click', () => {
+      deleteRepeatTemplate(rep.id);
+    });
+
+    repeatsList.appendChild(row);
+  });
+}
+
+function renderMyMealsList() {
+  const mainList = document.getElementById('mymeals-list');
+  const modalList = document.getElementById('modal-mymeals-list');
+  const badge = document.getElementById('mymeals-count-badge');
+  const customMeals = appData.customMeals || [];
+
+  if (badge) badge.textContent = customMeals.length;
+
+  const renderContainer = (container) => {
+    if (!container) return;
+    container.innerHTML = '';
+
+    if (customMeals.length === 0) {
+      container.innerHTML = '<p class="section-desc" style="font-style: italic;">No custom recipes/meals created yet.</p>';
+      return;
+    }
+
+    customMeals.forEach(meal => {
+      const row = document.createElement('div');
+      row.className = 'repeat-item-row';
+      row.innerHTML = `
+        <div class="repeat-info">
+          <span class="repeat-name">${escapeHtml(meal.name)} (${meal.servings} serv batch)</span>
+          <span class="repeat-meta">Per Serv: ${meal.perServingCal} kcal | P: ${meal.perServingProtein}g C: ${meal.perServingCarbs}g F: ${meal.perServingFat}g</span>
+        </div>
+        <div style="display: flex; gap: 6px; align-items: center;">
+          <button class="btn btn-xs btn-primary log-meal-btn" data-id="${meal.id}">Log</button>
+          <button class="delete-btn" data-id="${meal.id}" aria-label="Delete meal">
+            <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none">
+              <polyline points="3 6 5 6 21 6"></polyline>
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+            </svg>
+          </button>
+        </div>
+      `;
+
+      row.querySelector('.log-meal-btn').addEventListener('click', () => {
+        logCustomMeal(meal.id);
+      });
+
+      row.querySelector('.delete-btn').addEventListener('click', () => {
+        deleteCustomMeal(meal.id);
+      });
+
+      container.appendChild(row);
+    });
+  };
+
+  renderContainer(mainList);
+  renderContainer(modalList);
+}
+
+function renderSettingsInputs() {
+  // Target manual inputs
+  document.getElementById('target-calories').value = appData.targets.calories;
+  document.getElementById('target-protein').value = appData.targets.protein;
+  document.getElementById('target-carbs').value = appData.targets.carbs;
+  document.getElementById('target-fat').value = appData.targets.fat;
+
+  // Preferences
+  document.getElementById('country-select').value = appData.settings.country || 'United States';
+  document.getElementById('usda-api-key').value = appData.settings.usdaApiKey || '';
+}
+
+// --- CRUD Actions ---
+function deleteFoodEntry(id) {
+  if (!appData.logs[currentDateStr]) return;
+  appData.logs[currentDateStr] = appData.logs[currentDateStr].filter(item => item.id !== id);
+  saveData();
+  renderAll();
+  showToast('Entry removed');
+}
+
+function deleteRepeatTemplate(id) {
+  appData.repeats = appData.repeats.filter(rep => rep.id !== id);
+  saveData();
+  renderAll();
+  showToast('Repeat template removed');
+}
+
+function deleteCustomMeal(id) {
+  appData.customMeals = appData.customMeals.filter(m => m.id !== id);
+  saveData();
+  renderAll();
+  showToast('Custom meal removed');
+}
+
+function logCustomMeal(mealId) {
+  const meal = appData.customMeals.find(m => m.id === mealId);
+  if (!meal) return;
+
+  const targetMealSlot = document.getElementById('food-meal-slot').value || 'Snacks';
+  const inputServings = prompt(`How many servings of "${meal.name}" to log?`, '1.0');
+  if (!inputServings) return;
+
+  const servingsToLog = parseFloat(inputServings);
+  if (isNaN(servingsToLog) || servingsToLog <= 0) {
+    showToast('Invalid serving amount');
+    return;
+  }
+
+  if (!appData.logs[currentDateStr]) {
+    appData.logs[currentDateStr] = [];
+  }
+
+  const logEntry = {
+    id: 'food_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+    name: `${meal.name} (${servingsToLog} serv)`,
+    mealSlot: targetMealSlot,
+    calories: Math.round(meal.perServingCal * servingsToLog),
+    protein: Math.round(meal.perServingProtein * servingsToLog * 10) / 10,
+    carbs: Math.round(meal.perServingCarbs * servingsToLog * 10) / 10,
+    fat: Math.round(meal.perServingFat * servingsToLog * 10) / 10,
+    grams: null
+  };
+
+  appData.logs[currentDateStr].push(logEntry);
+  saveData();
+  renderAll();
+  document.getElementById('add-food-modal').classList.add('hidden');
+  stopBarcodeScanner();
+  showToast(`Logged ${servingsToLog} serv of ${meal.name}`);
+}
+
+// --- Collapsible Sections ---
+function setupRepeatsAndMyMealsSections() {
+  const setupToggle = (btnId, sectionId, contentId) => {
+    const toggleBtn = document.getElementById(btnId);
+    if (!toggleBtn) return;
+    const section = document.getElementById(sectionId) || toggleBtn.closest('.repeats-section');
+    const content = document.getElementById(contentId);
+
+    toggleBtn.addEventListener('click', () => {
+      section.classList.toggle('open');
+      content.classList.toggle('hidden');
+    });
+  };
+
+  setupToggle('repeats-toggle-btn', 'repeats-section', 'repeats-content');
+  setupToggle('mymeals-toggle-btn', 'mymeals-section', 'mymeals-content');
+}
+
+// --- Forms & Calculators ---
+function setupFormsAndCalculators() {
+  // Calculator Form
+  const calcForm = document.getElementById('calculator-form');
+  calcForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const weightLbs = parseFloat(document.getElementById('calc-weight').value);
+    const heightInches = parseFloat(document.getElementById('calc-height').value);
+    const age = parseInt(document.getElementById('calc-age').value, 10);
+    const sex = document.getElementById('calc-sex').value;
+    const activityMult = parseFloat(document.getElementById('calc-activity').value);
+    const goal = document.getElementById('calc-goal').value;
+
+    if (!weightLbs || !heightInches || !age) {
+      showToast('Please fill out all calculator fields.');
+      return;
+    }
+
+    // Mifflin-St Jeor Formula
+    const weightKg = weightLbs * 0.45359237;
+    const heightCm = heightInches * 2.54;
+    
+    let bmr = (10 * weightKg) + (6.25 * heightCm) - (5 * age);
+    if (sex === 'male') bmr += 5;
+    else bmr -= 161;
+
+    let tdee = bmr * activityMult;
+
+    // Goal adjustment
+    if (goal === 'lose') tdee -= 500;
+    else if (goal === 'gain') tdee += 300;
+
+    const targetCal = Math.max(1200, Math.round(tdee));
+
+    // Recommended Macro Split:
+    let targetProtein = Math.round(weightLbs);
+    const maxProteinByCal = Math.round((targetCal * 0.35) / 4);
+    if (targetProtein > maxProteinByCal) targetProtein = maxProteinByCal;
+
+    // Fat: 25% of calories
+    const targetFat = Math.round((targetCal * 0.25) / 9);
+
+    // Carbs: Remaining calories
+    const remainingCal = targetCal - (targetProtein * 4) - (targetFat * 9);
+    const targetCarbs = Math.max(20, Math.round(remainingCal / 4));
+
+    // Save calculated targets
+    appData.targets = {
+      calories: targetCal,
+      protein: targetProtein,
+      carbs: targetCarbs,
+      fat: targetFat
+    };
+
+    saveData();
+    renderAll();
+    showToast(`Goals applied: ${targetCal} kcal, ${targetProtein}g P, ${targetCarbs}g C, ${targetFat}g F`);
+  });
+
+  // Manual Overrides Form
+  const targetsForm = document.getElementById('targets-form');
+  targetsForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    appData.targets.calories = Number(document.getElementById('target-calories').value) || 2000;
+    appData.targets.protein = Number(document.getElementById('target-protein').value) || 150;
+    appData.targets.carbs = Number(document.getElementById('target-carbs').value) || 200;
+    appData.targets.fat = Number(document.getElementById('target-fat').value) || 65;
+
+    saveData();
+    renderAll();
+    showToast('Custom macro goals saved');
+  });
+
+  // Preference Country Selector
+  const countrySelect = document.getElementById('country-select');
+  countrySelect.addEventListener('change', (e) => {
+    appData.settings.country = e.target.value;
+    saveData();
+    showToast(`Country updated to ${e.target.value}`);
+  });
+
+  // USDA API Key Input
+  const usdaApiKeyInput = document.getElementById('usda-api-key');
+  usdaApiKeyInput.addEventListener('change', (e) => {
+    appData.settings.usdaApiKey = e.target.value.trim();
+    saveData();
+    showToast('USDA API Key updated');
+  });
+}
+
+// --- Backup Export & Import ---
+function setupBackupHandlers() {
+  const exportBtn = document.getElementById('export-btn');
+  const importBtn = document.getElementById('import-btn');
+  const fileInput = document.getElementById('import-file-input');
+
+  exportBtn.addEventListener('click', () => {
+    const jsonStr = JSON.stringify(appData, null, 2);
+    const blob = new Blob([jsonStr], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `fitlog_backup_${getTodayDateStr()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+
+    showToast('Backup exported successfully');
+  });
+
+  importBtn.addEventListener('click', () => {
+    fileInput.click();
+  });
+
+  fileInput.addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      try {
+        const imported = JSON.parse(event.target.result);
+        if (!imported || typeof imported !== 'object' || !imported.targets) {
+          throw new Error('Invalid backup file structure');
+        }
+
+        appData = {
+          targets: { ...defaultData.targets, ...imported.targets },
+          settings: { ...defaultData.settings, ...imported.settings },
+          initializedDates: imported.initializedDates || {},
+          repeats: imported.repeats || [],
+          customMeals: imported.customMeals || [],
+          logs: imported.logs || {}
+        };
+
+        saveData();
+        renderAll();
+        showToast('Data imported and restored successfully!');
+      } catch (err) {
+        console.error('Import error:', err);
+        showToast('Failed to import backup: invalid file');
+      }
+      fileInput.value = '';
+    };
+
+    reader.readAsText(file);
+  });
+}
+
+// --- Modals & Sub-tabs Setup ---
+function openAddFoodModal(mode = 'dailyLog', mealSlot = 'Snacks') {
+  addFoodModalMode = mode;
+  document.getElementById('food-meal-slot').value = mealSlot;
+
+  const titleEl = document.getElementById('food-modal-title');
+  const myMealsTabBtn = document.querySelector('.seg-tab[data-modal-tab="mymeals-tab"]');
+  const searchLogBtn = document.getElementById('log-search-item-btn');
+  const barcodeLogBtn = document.getElementById('log-barcode-item-btn');
+  const manualSubmitBtn = document.getElementById('food-form-submit-btn');
+
+  if (mode === 'mealBuilder') {
+    if (titleEl) titleEl.textContent = 'Add Ingredient to Recipe';
+    if (myMealsTabBtn) myMealsTabBtn.classList.add('hidden');
+    if (searchLogBtn) searchLogBtn.textContent = 'Add Ingredient to Recipe';
+    if (barcodeLogBtn) barcodeLogBtn.textContent = 'Add Ingredient to Recipe';
+    if (manualSubmitBtn) manualSubmitBtn.textContent = 'Add Ingredient to Recipe';
+  } else {
+    if (titleEl) titleEl.textContent = `Add Food to ${mealSlot}`;
+    if (myMealsTabBtn) myMealsTabBtn.classList.remove('hidden');
+    if (searchLogBtn) searchLogBtn.textContent = 'Log to Selected Meal';
+    if (barcodeLogBtn) barcodeLogBtn.textContent = 'Log to Selected Meal';
+    if (manualSubmitBtn) manualSubmitBtn.textContent = 'Add Entry';
+  }
+
+  document.getElementById('food-form').reset();
+  switchModalTab('search-tab');
+  document.getElementById('add-food-modal').classList.remove('hidden');
+}
+
+function setupModals() {
+  const addFoodModal = document.getElementById('add-food-modal');
+  const addRepeatModal = document.getElementById('add-repeat-modal');
+  const foodForm = document.getElementById('food-form');
+  const repeatForm = document.getElementById('repeat-form');
+
+  // Open Add Food modal from meal buttons
+  document.querySelectorAll('.add-food-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const meal = btn.dataset.meal;
+      openAddFoodModal('dailyLog', meal);
+    });
+  });
+
+  // Close Food Modal & stop camera
+  const closeFoodModal = () => {
+    addFoodModal.classList.add('hidden');
+    stopBarcodeScanner();
+  };
+
+  document.getElementById('close-food-modal-btn').addEventListener('click', closeFoodModal);
+  document.getElementById('cancel-food-modal-btn').addEventListener('click', closeFoodModal);
+
+  // Submit Food Form (Manual mode)
+  foodForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const mealSlot = document.getElementById('food-meal-slot').value || 'Snacks';
+    const name = document.getElementById('food-name').value.trim();
+    const calories = Number(document.getElementById('food-calories').value) || 0;
+    const grams = Number(document.getElementById('food-grams').value) || null;
+    const protein = Number(document.getElementById('food-protein').value) || 0;
+    const carbs = Number(document.getElementById('food-carbs').value) || 0;
+    const fat = Number(document.getElementById('food-fat').value) || 0;
+
+    if (!name) return;
+
+    if (addFoodModalMode === 'mealBuilder') {
+      currentMealIngredients.push({
+        id: 'ing_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+        name,
+        calories,
+        grams,
+        protein,
+        carbs,
+        fat
+      });
+      renderBuilderIngredientsList();
+      closeFoodModal();
+      showToast(`Added ${name} to recipe`);
+    } else {
+      if (!appData.logs[currentDateStr]) {
+        appData.logs[currentDateStr] = [];
+      }
+
+      const newItem = {
+        id: 'food_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+        name,
+        mealSlot,
+        calories,
+        grams,
+        protein,
+        carbs,
+        fat,
+        isRepeat: false
+      };
+
+      appData.logs[currentDateStr].push(newItem);
+      saveData();
+      renderAll();
+      closeFoodModal();
+      showToast(`Logged ${name} to ${mealSlot}`);
+    }
+  });
+
+  // Open Add Repeat Modal
+  document.getElementById('open-add-repeat-modal-btn').addEventListener('click', () => {
+    repeatForm.reset();
+    addRepeatModal.classList.remove('hidden');
+  });
+
+  // Close Repeat Modal
+  document.getElementById('close-repeat-modal-btn').addEventListener('click', () => {
+    addRepeatModal.classList.add('hidden');
+  });
+  document.getElementById('cancel-repeat-modal-btn').addEventListener('click', () => {
+    addRepeatModal.classList.add('hidden');
+  });
+
+  // Submit Repeat Form
+  repeatForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = document.getElementById('repeat-name').value.trim();
+    const mealSlot = document.getElementById('repeat-meal-slot').value;
+    const calories = Number(document.getElementById('repeat-calories').value) || 0;
+    const grams = Number(document.getElementById('repeat-grams').value) || null;
+    const protein = Number(document.getElementById('repeat-protein').value) || 0;
+    const carbs = Number(document.getElementById('repeat-carbs').value) || 0;
+    const fat = Number(document.getElementById('repeat-fat').value) || 0;
+
+    if (!name) return;
+
+    const newRepeat = {
+      id: 'rep_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+      name,
+      mealSlot,
+      calories,
+      grams,
+      protein,
+      carbs,
+      fat
+    };
+
+    if (!appData.repeats) appData.repeats = [];
+    appData.repeats.push(newRepeat);
+    saveData();
+    renderAll();
+    addRepeatModal.classList.add('hidden');
+    showToast(`Added repeat template for ${name}`);
+  });
+}
+
+// --- Segmented Modal Tabs Navigation ---
+function setupModalTabs() {
+  const tabButtons = document.querySelectorAll('.seg-tab');
+  tabButtons.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const tabTarget = btn.dataset.modalTab;
+      switchModalTab(tabTarget);
+    });
+  });
+}
+
+function switchModalTab(tabTarget) {
+  document.querySelectorAll('.seg-tab').forEach(b => {
+    b.classList.toggle('active', b.dataset.modalTab === tabTarget);
+  });
+  document.querySelectorAll('.modal-tab-panel').forEach(p => {
+    p.classList.toggle('active', p.id === `modal-tab-${tabTarget}`);
+  });
+
+  // Stop camera scanner when navigating away from Barcode tab
+  if (tabTarget !== 'barcode-tab') {
+    stopBarcodeScanner();
+  }
+}
+
+// --- Step 2: OFF & USDA Food Search ---
+function setupFoodSearch() {
+  const searchForm = document.getElementById('food-search-form');
+  const searchInput = document.getElementById('food-search-input');
+  const searchStatusMsg = document.getElementById('search-status-msg');
+  const searchResultsList = document.getElementById('search-results-list');
+  const previewCard = document.getElementById('search-item-preview');
+  const previewGramsInput = document.getElementById('preview-item-grams');
+  const logSearchBtn = document.getElementById('log-search-item-btn');
+
+  searchForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const query = searchInput.value.trim();
+    if (!query) return;
+
+    const source = document.querySelector('input[name="search-source"]:checked').value;
+    searchStatusMsg.classList.remove('hidden');
+    searchStatusMsg.textContent = `Searching ${source === 'off' ? 'Open Food Facts (Packaged)' : 'USDA (Whole Foods)'}...`;
+    searchResultsList.innerHTML = '';
+    previewCard.classList.add('hidden');
+
+    try {
+      if (source === 'off') {
+        await performOFFSearch(query);
+      } else {
+        await performUSDASearch(query);
+      }
+    } catch (err) {
+      console.error('Search error:', err);
+      searchStatusMsg.textContent = 'Failed to fetch search results. Check network connection.';
+    }
+  });
+
+  previewGramsInput.addEventListener('input', updateSearchPreviewCalculations);
+
+  logSearchBtn.addEventListener('click', () => {
+    if (!selectedSearchItem) return;
+    const grams = parseFloat(previewGramsInput.value) || 100;
+    const factor = grams / 100;
+
+    const cal = Math.round(selectedSearchItem.cal100g * factor);
+    const p = Math.round(selectedSearchItem.protein100g * factor * 10) / 10;
+    const c = Math.round(selectedSearchItem.carbs100g * factor * 10) / 10;
+    const f = Math.round(selectedSearchItem.fat100g * factor * 10) / 10;
+    const displayName = `${selectedSearchItem.name} (${selectedSearchItem.source})`;
+
+    if (addFoodModalMode === 'mealBuilder') {
+      currentMealIngredients.push({
+        id: 'ing_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+        name: displayName,
+        calories: cal,
+        grams,
+        protein: p,
+        carbs: c,
+        fat: f
+      });
+      renderBuilderIngredientsList();
+      document.getElementById('add-food-modal').classList.add('hidden');
+      showToast(`Added ${selectedSearchItem.name} to recipe`);
+    } else {
+      const mealSlot = document.getElementById('food-meal-slot').value || 'Snacks';
+      if (!appData.logs[currentDateStr]) {
+        appData.logs[currentDateStr] = [];
+      }
+
+      appData.logs[currentDateStr].push({
+        id: 'food_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+        name: selectedSearchItem.name,
+        mealSlot,
+        calories: cal,
+        grams,
+        protein: p,
+        carbs: c,
+        fat: f,
+        isRepeat: false
+      });
+
+      saveData();
+      renderAll();
+      document.getElementById('add-food-modal').classList.add('hidden');
+      showToast(`Logged ${selectedSearchItem.name} (${grams}g)`);
+    }
+  });
+}
+
+async function performOFFSearch(query) {
+  const searchStatusMsg = document.getElementById('search-status-msg');
+  const searchResultsList = document.getElementById('search-results-list');
+  const userCountry = (appData.settings.country || 'United States').toLowerCase();
+
+  const url = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(query)}&search_simple=1&action=process&json=1&page_size=20`;
+  const res = await fetch(url);
+  const data = await res.json();
+
+  if (!data.products || data.products.length === 0) {
+    searchStatusMsg.textContent = 'No packaged items found matching your query.';
+    return;
+  }
+
+  // Filter products by country if country tag exists
+  let products = data.products.filter(p => {
+    if (!p.countries_tags) return true;
+    const tagsStr = p.countries_tags.join(' ').toLowerCase();
+    return tagsStr.includes(userCountry) || tagsStr.includes(userCountry.replace(' ', '-'));
+  });
+
+  if (products.length === 0) products = data.products.slice(0, 15);
+  else products = products.slice(0, 15);
+
+  searchStatusMsg.textContent = `Found ${products.length} packaged results (OFF - ${appData.settings.country}):`;
+
+  products.forEach(prod => {
+    const name = prod.product_name || prod.product_name_en || prod.abbreviated_product_name || 'Packaged Product';
+    const brand = prod.brands || 'Open Food Facts';
+    const nut = prod.nutriments || {};
+
+    const cal100g = Number(nut['energy-kcal_100g'] || nut['energy-kcal_value'] || (nut['energy-kj_100g'] ? nut['energy-kj_100g'] / 4.184 : 0)) || 0;
+    const protein100g = Number(nut['proteins_100g'] || nut['proteins_value']) || 0;
+    const carbs100g = Number(nut['carbohydrates_100g'] || nut['carbohydrates_value']) || 0;
+    const fat100g = Number(nut['fat_100g'] || nut['fat_value']) || 0;
+
+    const itemEl = document.createElement('div');
+    itemEl.className = 'api-result-item';
+    itemEl.innerHTML = `
+      <div class="api-item-info">
+        <span class="api-item-title">${escapeHtml(name)} <span class="badge" style="background:#2563eb; color:white;">OFF</span></span>
+        <span class="api-item-sub">${escapeHtml(brand)} • ${Math.round(cal100g)} kcal / 100g</span>
+      </div>
+    `;
+
+    itemEl.addEventListener('click', () => {
+      document.querySelectorAll('.api-result-item').forEach(i => i.classList.remove('selected'));
+      itemEl.classList.add('selected');
+      
+      selectedSearchItem = {
+        name,
+        source: 'OFF',
+        cal100g,
+        protein100g,
+        carbs100g,
+        fat100g
+      };
+
+      document.getElementById('preview-item-title').textContent = name;
+      document.getElementById('preview-item-source-badge').textContent = 'OFF';
+      document.getElementById('search-item-preview').classList.remove('hidden');
+      updateSearchPreviewCalculations();
+    });
+
+    searchResultsList.appendChild(itemEl);
+  });
+}
+
+async function performUSDASearch(query) {
+  const searchStatusMsg = document.getElementById('search-status-msg');
+  const searchResultsList = document.getElementById('search-results-list');
+  const apiKey = appData.settings.usdaApiKey || 'DEMO_KEY';
+
+  if (apiKey === 'DEMO_KEY') {
+    searchStatusMsg.innerHTML = `Using USDA DEMO_KEY. (You can add your free key in Settings tab). Searching...`;
+  }
+
+  const url = `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${encodeURIComponent(apiKey)}&query=${encodeURIComponent(query)}&pageSize=15`;
+  const res = await fetch(url);
+  const data = await res.json();
+
+  if (!data.foods || data.foods.length === 0) {
+    searchStatusMsg.textContent = 'No USDA whole foods found.';
+    return;
+  }
+
+  searchStatusMsg.textContent = `Found ${data.foods.length} whole food results (USDA):`;
+
+  data.foods.forEach(food => {
+    const name = food.description || 'USDA Food Item';
+    const category = food.foodCategory || food.brandOwner || 'Whole Food';
+
+    let cal100g = 0;
+    let protein100g = 0;
+    let carbs100g = 0;
+    let fat100g = 0;
+
+    if (food.foodNutrients) {
+      food.foodNutrients.forEach(n => {
+        const nName = (n.nutrientName || '').toLowerCase();
+        const nVal = Number(n.value) || 0;
+        if (nName.includes('energy') && (n.unitName === 'KCAL' || n.nutrientId === 1008)) {
+          cal100g = nVal;
+        } else if (nName.includes('protein') || n.nutrientId === 1003) {
+          protein100g = nVal;
+        } else if (nName.includes('carbohydrate') || n.nutrientId === 1005) {
+          carbs100g = nVal;
+        } else if ((nName.includes('fat') || nName.includes('lipid')) && n.nutrientId === 1004) {
+          fat100g = nVal;
+        }
+      });
+    }
+
+    const itemEl = document.createElement('div');
+    itemEl.className = 'api-result-item';
+    itemEl.innerHTML = `
+      <div class="api-item-info">
+        <span class="api-item-title">${escapeHtml(name)} <span class="badge" style="background:#059669; color:white;">USDA</span></span>
+        <span class="api-item-sub">${escapeHtml(category)} • ${Math.round(cal100g)} kcal / 100g</span>
+      </div>
+    `;
+
+    itemEl.addEventListener('click', () => {
+      document.querySelectorAll('.api-result-item').forEach(i => i.classList.remove('selected'));
+      itemEl.classList.add('selected');
+
+      selectedSearchItem = {
+        name,
+        source: 'USDA',
+        cal100g,
+        protein100g,
+        carbs100g,
+        fat100g
+      };
+
+      document.getElementById('preview-item-title').textContent = name;
+      document.getElementById('preview-item-source-badge').textContent = 'USDA';
+      document.getElementById('search-item-preview').classList.remove('hidden');
+      updateSearchPreviewCalculations();
+    });
+
+    searchResultsList.appendChild(itemEl);
+  });
+}
+
+function updateSearchPreviewCalculations() {
+  if (!selectedSearchItem) return;
+  const gramsInput = document.getElementById('preview-item-grams');
+  const grams = parseFloat(gramsInput.value) || 100;
+  const factor = grams / 100;
+
+  const cal = Math.round(selectedSearchItem.cal100g * factor);
+  const p = (selectedSearchItem.protein100g * factor).toFixed(1);
+  const c = (selectedSearchItem.carbs100g * factor).toFixed(1);
+  const f = (selectedSearchItem.fat100g * factor).toFixed(1);
+
+  document.getElementById('preview-calculated-cal').textContent = `${cal} kcal`;
+  document.getElementById('preview-protein').textContent = `Protein: ${p}g`;
+  document.getElementById('preview-carbs').textContent = `Carbs: ${c}g`;
+  document.getElementById('preview-fat').textContent = `Fat: ${f}g`;
+}
+
+// --- Step 2: Barcode Scanner & Lookup ---
+function setupBarcodeScanner() {
+  const startCameraBtn = document.getElementById('start-camera-btn');
+  const stopCameraBtn = document.getElementById('stop-camera-btn');
+  const manualBarcodeForm = document.getElementById('manual-barcode-form');
+  const barcodeInput = document.getElementById('manual-barcode-input');
+  const barcodePreviewGrams = document.getElementById('barcode-preview-grams');
+  const logBarcodeBtn = document.getElementById('log-barcode-item-btn');
+
+  startCameraBtn.addEventListener('click', () => {
+    startBarcodeScanner();
+  });
+
+  stopCameraBtn.addEventListener('click', () => {
+    stopBarcodeScanner();
+  });
+
+  manualBarcodeForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const barcode = barcodeInput.value.trim();
+    if (barcode) {
+      lookupBarcode(barcode);
+    }
+  });
+
+  barcodePreviewGrams.addEventListener('input', updateBarcodePreviewCalculations);
+
+  logBarcodeBtn.addEventListener('click', () => {
+    if (!selectedBarcodeItem) return;
+    const grams = parseFloat(barcodePreviewGrams.value) || 100;
+    const factor = grams / 100;
+
+    const cal = Math.round(selectedBarcodeItem.cal100g * factor);
+    const p = Math.round(selectedBarcodeItem.protein100g * factor * 10) / 10;
+    const c = Math.round(selectedBarcodeItem.carbs100g * factor * 10) / 10;
+    const f = Math.round(selectedBarcodeItem.fat100g * factor * 10) / 10;
+
+    if (addFoodModalMode === 'mealBuilder') {
+      currentMealIngredients.push({
+        id: 'ing_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+        name: selectedBarcodeItem.name,
+        calories: cal,
+        grams,
+        protein: p,
+        carbs: c,
+        fat: f
+      });
+      renderBuilderIngredientsList();
+      document.getElementById('add-food-modal').classList.add('hidden');
+      stopBarcodeScanner();
+      showToast(`Added ${selectedBarcodeItem.name} to recipe`);
+    } else {
+      const mealSlot = document.getElementById('food-meal-slot').value || 'Snacks';
+
+      if (!appData.logs[currentDateStr]) {
+        appData.logs[currentDateStr] = [];
+      }
+
+      appData.logs[currentDateStr].push({
+        id: 'food_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+        name: selectedBarcodeItem.name,
+        mealSlot,
+        calories: cal,
+        grams,
+        protein: p,
+        carbs: c,
+        fat: f,
+        isRepeat: false
+      });
+
+      saveData();
+      renderAll();
+      document.getElementById('add-food-modal').classList.add('hidden');
+      stopBarcodeScanner();
+      showToast(`Logged ${selectedBarcodeItem.name} (${grams}g)`);
+    }
+  });
+}
+
+function startBarcodeScanner() {
+  if (typeof Html5Qrcode === 'undefined') {
+    showToast('Html5Qrcode library not loaded.');
+    return;
+  }
+
+  const startBtn = document.getElementById('start-camera-btn');
+  const stopBtn = document.getElementById('stop-camera-btn');
+  const statusMsg = document.getElementById('barcode-status-msg');
+
+  statusMsg.classList.remove('hidden');
+  statusMsg.textContent = 'Initializing camera stream...';
+
+  if (!html5QrCodeInstance) {
+    html5QrCodeInstance = new Html5Qrcode("barcode-reader");
+  }
+
+  html5QrCodeInstance.start(
+    { facingMode: "environment" },
+    { fps: 10, qrbox: { width: 250, height: 150 } },
+    (decodedText) => {
+      // Success scan
+      showToast(`Scanned: ${decodedText}`);
+      lookupBarcode(decodedText);
+      stopBarcodeScanner();
+    },
+    (errorMessage) => {
+      // Ignored per frame failure
+    }
+  ).then(() => {
+    isScannerRunning = true;
+    startBtn.classList.add('hidden');
+    stopBtn.classList.remove('hidden');
+    statusMsg.textContent = 'Camera active. Point at a food barcode.';
+  }).catch((err) => {
+    console.error('Failed to start camera scanner:', err);
+    statusMsg.textContent = 'Unable to access rear camera. Try entering barcode digits manually.';
+    startBtn.classList.remove('hidden');
+    stopBtn.classList.add('hidden');
+  });
+}
+
+function stopBarcodeScanner() {
+  const startBtn = document.getElementById('start-camera-btn');
+  const stopBtn = document.getElementById('stop-camera-btn');
+  const statusMsg = document.getElementById('barcode-status-msg');
+
+  if (isScannerRunning && html5QrCodeInstance) {
+    html5QrCodeInstance.stop().then(() => {
+      html5QrCodeInstance.clear();
+      isScannerRunning = false;
+      if (startBtn) startBtn.classList.remove('hidden');
+      if (stopBtn) stopBtn.classList.add('hidden');
+      if (statusMsg) statusMsg.textContent = 'Camera stopped.';
+    }).catch(err => {
+      console.error('Error stopping scanner:', err);
+      isScannerRunning = false;
+    });
+  } else {
+    if (startBtn) startBtn.classList.remove('hidden');
+    if (stopBtn) stopBtn.classList.add('hidden');
+  }
+}
+
+async function lookupBarcode(barcode) {
+  const statusMsg = document.getElementById('barcode-status-msg');
+  const previewCard = document.getElementById('barcode-item-preview');
+
+  statusMsg.classList.remove('hidden');
+  statusMsg.textContent = `Looking up barcode ${barcode}...`;
+  previewCard.classList.add('hidden');
+
+  try {
+    const url = `https://world.openfoodfacts.org/api/v2/product/${barcode}.json`;
+    const res = await fetch(url);
+    const data = await res.json();
+
+    // Verify product exists with status === 1
+    if (data.status !== 1 || !data.product) {
+      statusMsg.textContent = `Product not found for barcode ${barcode} in Open Food Facts.`;
+      return;
+    }
+
+    const prod = data.product;
+    const name = prod.product_name || prod.product_name_en || prod.abbreviated_product_name || 'Scanned Barcode Product';
+    const brand = prod.brands || 'Open Food Facts';
+    const nut = prod.nutriments || {};
+
+    const cal100g = Number(nut['energy-kcal_100g'] || nut['energy-kcal_value'] || (nut['energy-kj_100g'] ? nut['energy-kj_100g'] / 4.184 : 0)) || 0;
+    const protein100g = Number(nut['proteins_100g'] || nut['proteins_value']) || 0;
+    const carbs100g = Number(nut['carbohydrates_100g'] || nut['carbohydrates_value']) || 0;
+    const fat100g = Number(nut['fat_100g'] || nut['fat_value']) || 0;
+
+    selectedBarcodeItem = {
+      name: `${name} (${brand})`,
+      cal100g,
+      protein100g,
+      carbs100g,
+      fat100g
+    };
+
+    document.getElementById('barcode-preview-title').textContent = selectedBarcodeItem.name;
+    statusMsg.textContent = 'Product found!';
+    previewCard.classList.remove('hidden');
+    updateBarcodePreviewCalculations();
+  } catch (err) {
+    console.error('Barcode API error:', err);
+    statusMsg.textContent = 'Error connecting to barcode database.';
+  }
+}
+
+function updateBarcodePreviewCalculations() {
+  if (!selectedBarcodeItem) return;
+  const gramsInput = document.getElementById('barcode-preview-grams');
+  const grams = parseFloat(gramsInput.value) || 100;
+  const factor = grams / 100;
+
+  const cal = Math.round(selectedBarcodeItem.cal100g * factor);
+  const p = (selectedBarcodeItem.protein100g * factor).toFixed(1);
+  const c = (selectedBarcodeItem.carbs100g * factor).toFixed(1);
+  const f = (selectedBarcodeItem.fat100g * factor).toFixed(1);
+
+  document.getElementById('barcode-calculated-cal').textContent = `${cal} kcal`;
+  document.getElementById('barcode-preview-protein').textContent = `Protein: ${p}g`;
+  document.getElementById('barcode-preview-carbs').textContent = `Carbs: ${c}g`;
+  document.getElementById('barcode-preview-fat').textContent = `Fat: ${f}g`;
+}
+
+// --- Step 2: Custom Meal / Recipe Builder ---
+function setupCustomMealBuilder() {
+  const customMealModal = document.getElementById('custom-meal-modal');
+  const customMealForm = document.getElementById('custom-meal-form');
+  const servingsInput = document.getElementById('meal-builder-servings');
+
+  // Open Custom Meal Modal from Nutrition tab button or Modal tab button
+  const openCustomMealModal = () => {
+    currentMealIngredients = [];
+    customMealForm.reset();
+    servingsInput.value = 1;
+    renderBuilderIngredientsList();
+    customMealModal.classList.remove('hidden');
+  };
+
+  document.getElementById('open-create-meal-modal-btn').addEventListener('click', openCustomMealModal);
+  document.getElementById('modal-open-builder-btn').addEventListener('click', () => {
+    document.getElementById('add-food-modal').classList.add('hidden');
+    stopBarcodeScanner();
+    openCustomMealModal();
+  });
+
+  // Close Custom Meal Modal
+  document.getElementById('close-custom-meal-modal-btn').addEventListener('click', () => {
+    customMealModal.classList.add('hidden');
+  });
+  document.getElementById('cancel-custom-meal-modal-btn').addEventListener('click', () => {
+    customMealModal.classList.add('hidden');
+  });
+
+  // Servings change listener
+  servingsInput.addEventListener('input', calculateBuilderTotals);
+
+  // Open Add Food Modal in 'mealBuilder' mode for adding ingredients
+  document.getElementById('open-add-ingredient-submodal-btn').addEventListener('click', () => {
+    openAddFoodModal('mealBuilder');
+  });
+
+  // Save Custom Meal Submit
+  customMealForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = document.getElementById('meal-builder-name').value.trim();
+    const servings = parseFloat(servingsInput.value) || 1;
+
+    if (!name) {
+      showToast('Please enter a meal name.');
+      return;
+    }
+    if (currentMealIngredients.length === 0) {
+      showToast('Add at least 1 ingredient to save a meal.');
+      return;
+    }
+
+    let batchCal = 0, batchP = 0, batchC = 0, batchF = 0;
+    currentMealIngredients.forEach(ing => {
+      batchCal += ing.calories;
+      batchP += ing.protein;
+      batchC += ing.carbs;
+      batchF += ing.fat;
+    });
+
+    const newMeal = {
+      id: 'meal_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+      name,
+      servings,
+      ingredients: [...currentMealIngredients],
+      batchCal: Math.round(batchCal),
+      batchProtein: Math.round(batchP * 10) / 10,
+      batchCarbs: Math.round(batchC * 10) / 10,
+      batchFat: Math.round(batchF * 10) / 10,
+      perServingCal: Math.round(batchCal / servings),
+      perServingProtein: Math.round((batchP / servings) * 10) / 10,
+      perServingCarbs: Math.round((batchC / servings) * 10) / 10,
+      perServingFat: Math.round((batchF / servings) * 10) / 10
+    };
+
+    if (!appData.customMeals) appData.customMeals = [];
+    appData.customMeals.push(newMeal);
+    saveData();
+    renderAll();
+    customMealModal.classList.add('hidden');
+    showToast(`Saved recipe: ${name}`);
+  });
+}
+
+function renderBuilderIngredientsList() {
+  const listEl = document.getElementById('builder-ingredients-list');
+  if (!listEl) return;
+  listEl.innerHTML = '';
+
+  currentMealIngredients.forEach(ing => {
+    const li = document.createElement('li');
+    li.className = 'food-item';
+    li.innerHTML = `
+      <div class="food-details">
+        <div class="food-main">
+          <span>${escapeHtml(ing.name)}</span>
+          ${ing.grams ? `<span class="food-grams">(${ing.grams}g)</span>` : ''}
+        </div>
+        <div class="food-sub">
+          <span>P: ${ing.protein}g</span>
+          <span>C: ${ing.carbs}g</span>
+          <span>F: ${ing.fat}g</span>
+        </div>
+      </div>
+      <div class="food-right">
+        <span class="food-cal">${Math.round(ing.calories)} kcal</span>
+        <button type="button" class="delete-btn" data-id="${ing.id}" aria-label="Remove ingredient">
+          <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none">
+            <polyline points="3 6 5 6 21 6"></polyline>
+            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+          </svg>
+        </button>
+      </div>
+    `;
+
+    li.querySelector('.delete-btn').addEventListener('click', () => {
+      currentMealIngredients = currentMealIngredients.filter(i => i.id !== ing.id);
+      renderBuilderIngredientsList();
+    });
+
+    listEl.appendChild(li);
+  });
+
+  calculateBuilderTotals();
+}
+
+function calculateBuilderTotals() {
+  const servings = parseFloat(document.getElementById('meal-builder-servings').value) || 1;
+  let totalCal = 0, totalP = 0, totalC = 0, totalF = 0;
+
+  currentMealIngredients.forEach(ing => {
+    totalCal += Number(ing.calories) || 0;
+    totalP += Number(ing.protein) || 0;
+    totalC += Number(ing.carbs) || 0;
+    totalF += Number(ing.fat) || 0;
+  });
+
+  const perCal = Math.round(totalCal / servings);
+  const perP = (totalP / servings).toFixed(1);
+  const perC = (totalC / servings).toFixed(1);
+  const perF = (totalF / servings).toFixed(1);
+
+  document.getElementById('builder-per-serving-cal').textContent = `${perCal} kcal`;
+  document.getElementById('builder-per-serving-protein').textContent = `P: ${perP}g`;
+  document.getElementById('builder-per-serving-carbs').textContent = `C: ${perC}g`;
+  document.getElementById('builder-per-serving-fat').textContent = `F: ${perF}g`;
+}
+
+// Utility: HTML Escape
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+// Utility: Toast Notification
+let toastTimeout;
+function showToast(message) {
+  const toast = document.getElementById('toast');
+  if (!toast) return;
+
+  toast.textContent = message;
+  toast.classList.remove('hidden');
+
+  clearTimeout(toastTimeout);
+  toastTimeout = setTimeout(() => {
+    toast.classList.add('hidden');
+  }, 2500);
+}
+
+// ==========================================
+// STEP 3: WORKOUTS, REVIEWS & CALENDAR ENGINE
+// ==========================================
+
+// --- Load RepDB Exercise Database ---
+async function loadExerciseLibrary() {
+  try {
+    const res = await fetch('./free.en.json');
+    if (res.ok) {
+      const data = await res.json();
+      repdbExerciseLibrary = data.exercises || [];
+    } else {
+      const res2 = await fetch('./exercises.json');
+      if (res2.ok) {
+        const data2 = await res2.json();
+        repdbExerciseLibrary = data2.exercises || [];
+      }
+    }
+  } catch (e) {
+    console.warn('Could not load free.en.json, falling back to exercises.json:', e);
+    try {
+      const res2 = await fetch('./exercises.json');
+      if (res2.ok) {
+        const data2 = await res2.json();
+        repdbExerciseLibrary = data2.exercises || [];
+      }
+    } catch (err) {
+      console.error('Failed to load exercise database:', err);
+    }
+  }
+
+  populateMuscleFilterOptions();
+}
+
+function populateMuscleFilterOptions() {
+  const muscleSelect = document.getElementById('exercise-muscle-filter');
+  if (!muscleSelect) return;
+
+  const muscles = new Set();
+  repdbExerciseLibrary.forEach(ex => {
+    if (ex.primary_muscles) {
+      ex.primary_muscles.forEach(m => muscles.add(formatMuscleName(m)));
+    } else if (ex.body_part) {
+      muscles.add(formatMuscleName(ex.body_part));
+    }
+  });
+
+  muscleSelect.innerHTML = '<option value="">All Muscles</option>';
+  Array.from(muscles).sort().forEach(m => {
+    const opt = document.createElement('option');
+    opt.value = m;
+    opt.textContent = m;
+    muscleSelect.appendChild(opt);
+  });
+}
+
+function formatMuscleName(str) {
+  if (!str) return 'General';
+  return str.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+}
+
+function getExerciseById(id) {
+  const custom = (appData.customExercises || []).find(e => e.id === id);
+  if (custom) return custom;
+
+  const repdb = repdbExerciseLibrary.find(e => e.id === id || e.slug === id);
+  if (repdb) {
+    return {
+      id: repdb.id || repdb.slug,
+      name: repdb.name || repdb.name_en,
+      category: repdb.category || 'strength',
+      primary_muscles: repdb.primary_muscles || (repdb.body_part ? [repdb.body_part] : ['general']),
+      secondary_muscles: repdb.secondary_muscles || [],
+      images: repdb.images || { flat: ['start', 'peak'] },
+      instructions: repdb.instructions || []
+    };
+  }
+
+  return { id, name: id, category: 'strength', primary_muscles: ['general'], secondary_muscles: [] };
+}
+
+function getExerciseImages(ex) {
+  if (!ex) return [];
+  if (ex.startImgUrl || ex.peakImgUrl) {
+    return [ex.startImgUrl, ex.peakImgUrl].filter(Boolean);
+  }
+
+  const id = ex.id;
+  const flatList = ex.images?.flat || ['start', 'peak'];
+  return flatList.map(frame => `./flat/${id}-${frame}.webp`);
+}
+
+// 1-Second Image Animation Switcher
+function startExerciseAnimation(ex) {
+  stopExerciseAnimation();
+  const imgEl = document.getElementById('exercise-animation-img');
+  if (!imgEl) return;
+
+  const frames = getExerciseImages(ex);
+  if (!frames || frames.length === 0) {
+    imgEl.src = '';
+    return;
+  }
+
+  let frameIdx = 0;
+  imgEl.src = frames[0];
+
+  if (frames.length > 1) {
+    animationInterval = setInterval(() => {
+      frameIdx = (frameIdx + 1) % frames.length;
+      imgEl.src = frames[frameIdx];
+    }, 1000);
+  }
+}
+
+function stopExerciseAnimation() {
+  if (animationInterval) {
+    clearInterval(animationInterval);
+    animationInterval = null;
+  }
+}
+
+// Global Exercise Stats Engine
+function getExerciseStats(exerciseId) {
+  if (!appData.exerciseStats) appData.exerciseStats = {};
+  return appData.exerciseStats[exerciseId] || { lastSession: 'None', maxWeight: 0, bestSet: 'None' };
+}
+
+function updateExerciseStats(exerciseId, completedSets) {
+  if (!completedSets || completedSets.length === 0) return;
+  if (!appData.exerciseStats) appData.exerciseStats = {};
+
+  let maxW = 0;
+  let bestVal = 0;
+  let bestSetStr = 'None';
+  let setSummaries = [];
+
+  completedSets.forEach(s => {
+    const w = Number(s.weight) || 0;
+    const r = Number(s.reps) || 0;
+    setSummaries.push(`${w}lbs x ${r}`);
+
+    if (w > maxW) maxW = w;
+
+    const val = w * r;
+    if (val > bestVal) {
+      bestVal = val;
+      bestSetStr = `${w} lbs x ${r}`;
+    }
+  });
+
+  const lastSummary = setSummaries.join(', ');
+  const prev = appData.exerciseStats[exerciseId] || {};
+
+  appData.exerciseStats[exerciseId] = {
+    lastSession: lastSummary,
+    maxWeight: Math.max(prev.maxWeight || 0, maxW),
+    bestSet: bestVal > (prev.bestVal || 0) ? bestSetStr : (prev.bestSet || bestSetStr),
+    bestVal: Math.max(prev.bestVal || 0, bestVal)
+  };
+}
+
+// --- Subtab Switching ---
+function setupWorkoutSubtabs() {
+  const tabButtons = document.querySelectorAll('.seg-tab[data-workout-subtab]');
+  tabButtons.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const subtabTarget = btn.dataset.workoutSubtab;
+      tabButtons.forEach(b => b.classList.toggle('active', b === btn));
+      document.querySelectorAll('.workout-subtab-panel').forEach(panel => {
+        panel.classList.toggle('active', panel.id === `workout-subtab-${subtabTarget}`);
+      });
+    });
+  });
+}
+
+// --- Handlers & Listeners ---
+function setupWorkoutHandlers() {
+  // Start Empty Workout
+  document.getElementById('start-empty-workout-btn').addEventListener('click', () => {
+    startWorkout(null);
+  });
+
+  // Open Routine Creator
+  document.getElementById('open-routine-editor-btn').addEventListener('click', () => {
+    openRoutineEditor(null);
+  });
+
+  // Open Exercise Library Button
+  document.getElementById('open-exercise-library-btn').addEventListener('click', () => {
+    openExercisePicker((selectedEx) => {
+      openExerciseDetailModal(selectedEx.id);
+    });
+  });
+
+  // Active Workout Buttons
+  document.getElementById('finish-workout-btn').addEventListener('click', finishActiveWorkout);
+  document.getElementById('cancel-workout-btn').addEventListener('click', cancelActiveWorkout);
+  document.getElementById('active-add-exercise-btn').addEventListener('click', () => {
+    openExercisePicker((selectedEx) => {
+      if (!activeWorkout) return;
+      const stats = getExerciseStats(selectedEx.id);
+      activeWorkout.exercises.push({
+        exerciseId: selectedEx.id,
+        name: selectedEx.name,
+        sets: [
+          { setNum: 1, weight: '', reps: '', completed: false },
+          { setNum: 2, weight: '', reps: '', completed: false },
+          { setNum: 3, weight: '', reps: '', completed: false }
+        ]
+      });
+      renderActiveWorkout();
+    });
+  });
+
+  // Rest Timer Controls
+  document.getElementById('rest-minus-15').addEventListener('click', () => adjustRestTimer(-15));
+  document.getElementById('rest-plus-15').addEventListener('click', () => adjustRestTimer(15));
+  document.getElementById('rest-preset-60').addEventListener('click', () => startRestTimer(60));
+  document.getElementById('rest-preset-90').addEventListener('click', () => startRestTimer(90));
+  document.getElementById('rest-preset-120').addEventListener('click', () => startRestTimer(120));
+  document.getElementById('rest-skip').addEventListener('click', stopRestTimer);
+
+  // Calendar Navigation
+  document.getElementById('prev-month-btn').addEventListener('click', () => {
+    calendarMonth--;
+    if (calendarMonth < 0) {
+      calendarMonth = 11;
+      calendarYear--;
+    }
+    renderWorkoutCalendar();
+  });
+
+  document.getElementById('next-month-btn').addEventListener('click', () => {
+    calendarMonth++;
+    if (calendarMonth > 11) {
+      calendarMonth = 0;
+      calendarYear++;
+    }
+    renderWorkoutCalendar();
+  });
+
+  document.getElementById('close-selected-log-btn').addEventListener('click', () => {
+    document.getElementById('selected-day-log').classList.add('hidden');
+  });
+
+  // Routine Form Submit
+  const routineForm = document.getElementById('routine-editor-form');
+  document.getElementById('close-routine-editor-btn').addEventListener('click', () => {
+    document.getElementById('routine-editor-modal').classList.add('hidden');
+  });
+  document.getElementById('cancel-routine-editor-btn').addEventListener('click', () => {
+    document.getElementById('routine-editor-modal').classList.add('hidden');
+  });
+
+  document.getElementById('routine-add-exercise-btn').addEventListener('click', () => {
+    openExercisePicker((selectedEx) => {
+      currentEditingRoutineExercises.push({
+        exerciseId: selectedEx.id,
+        targetSets: 3
+      });
+      renderRoutineEditorExercisesList();
+    });
+  });
+
+  routineForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = document.getElementById('routine-name-input').value.trim();
+    if (!name) return;
+
+    if (currentEditingRoutineExercises.length === 0) {
+      showToast('Add at least 1 exercise to the routine.');
+      return;
+    }
+
+    if (currentEditingRoutineId) {
+      const routine = appData.routines.find(r => r.id === currentEditingRoutineId);
+      if (routine) {
+        routine.name = name;
+        routine.exercises = [...currentEditingRoutineExercises];
+      }
+    } else {
+      const newRoutine = {
+        id: 'routine_' + Date.now(),
+        name,
+        exercises: [...currentEditingRoutineExercises]
+      };
+      if (!appData.routines) appData.routines = [];
+      appData.routines.push(newRoutine);
+    }
+
+    saveData();
+    renderAll();
+    document.getElementById('routine-editor-modal').classList.add('hidden');
+    showToast(`Saved routine "${name}"`);
+  });
+
+  // Exercise Picker Modal Controls
+  document.getElementById('close-exercise-picker-btn').addEventListener('click', () => {
+    document.getElementById('exercise-picker-modal').classList.add('hidden');
+  });
+
+  document.getElementById('exercise-search-input').addEventListener('input', renderExercisePickerList);
+  document.getElementById('exercise-muscle-filter').addEventListener('change', renderExercisePickerList);
+  document.getElementById('exercise-category-filter').addEventListener('change', renderExercisePickerList);
+
+  document.getElementById('open-custom-exercise-modal-btn').addEventListener('click', () => {
+    document.getElementById('custom-exercise-form').reset();
+    document.getElementById('custom-exercise-modal').classList.remove('hidden');
+  });
+
+  // Exercise Detail Modal Close
+  document.getElementById('close-exercise-detail-btn').addEventListener('click', () => {
+    stopExerciseAnimation();
+    document.getElementById('exercise-detail-modal').classList.add('hidden');
+  });
+
+  // Custom Exercise Form Submit
+  const customExForm = document.getElementById('custom-exercise-form');
+  document.getElementById('close-custom-exercise-btn').addEventListener('click', () => {
+    document.getElementById('custom-exercise-modal').classList.add('hidden');
+  });
+  document.getElementById('cancel-custom-exercise-btn').addEventListener('click', () => {
+    document.getElementById('custom-exercise-modal').classList.add('hidden');
+  });
+
+  customExForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = document.getElementById('custom-ex-name').value.trim();
+    const muscle = document.getElementById('custom-ex-muscle').value;
+    const category = document.getElementById('custom-ex-category').value;
+
+    const startFile = document.getElementById('custom-ex-start-img').files[0];
+    const peakFile = document.getElementById('custom-ex-peak-img').files[0];
+
+    const startImgUrl = await compressImageFile(startFile);
+    const peakImgUrl = await compressImageFile(peakFile);
+
+    const customEx = {
+      id: 'custom_ex_' + Date.now(),
+      name,
+      category,
+      primary_muscles: [muscle],
+      startImgUrl,
+      peakImgUrl,
+      isCustom: true
+    };
+
+    if (!appData.customExercises) appData.customExercises = [];
+    appData.customExercises.push(customEx);
+    saveData();
+
+    document.getElementById('custom-exercise-modal').classList.add('hidden');
+    showToast(`Custom exercise "${name}" created!`);
+
+    // Refresh picker list if open
+    renderExercisePickerList();
+  });
+}
+
+// Client-side image compression via canvas
+function compressImageFile(file, maxWidth = 400, quality = 0.7) {
+  return new Promise((resolve) => {
+    if (!file) return resolve(null);
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        let width = img.width;
+        let height = img.height;
+        if (width > maxWidth) {
+          height = Math.round((height * maxWidth) / width);
+          width = maxWidth;
+        }
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.onerror = () => resolve(null);
+      img.src = e.target.result;
+    };
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(file);
+  });
+}
+
+// --- Routines List ---
+function renderRoutinesList() {
+  const container = document.getElementById('routines-list');
+  if (!container) return;
+  container.innerHTML = '';
+
+  const routines = appData.routines || [];
+  if (routines.length === 0) {
+    container.innerHTML = '<p class="section-desc" style="font-style: italic; text-align: center; padding: 12px;">No saved routines. Click "+ New Routine" to create one!</p>';
+    return;
+  }
+
+  routines.forEach(rt => {
+    const card = document.createElement('div');
+    card.className = 'card meal-card';
+    const exNames = (rt.exercises || []).map(item => getExerciseById(item.exerciseId).name).slice(0, 4).join(', ');
+
+    card.innerHTML = `
+      <div class="meal-header">
+        <div class="meal-title-group">
+          <h3>${escapeHtml(rt.name)}</h3>
+          <span class="meal-calories">${rt.exercises ? rt.exercises.length : 0} exercises</span>
+        </div>
+        <div style="display: flex; gap: 6px;">
+          <button class="btn btn-xs btn-primary start-rt-btn" data-id="${rt.id}">Start Workout</button>
+          <button class="btn btn-xs btn-outline edit-rt-btn" data-id="${rt.id}">Edit</button>
+          <button class="delete-btn delete-rt-btn" data-id="${rt.id}" aria-label="Delete routine">
+            <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none">
+              <polyline points="3 6 5 6 21 6"></polyline>
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <p class="section-desc" style="margin: 0;">${escapeHtml(exNames)}${rt.exercises && rt.exercises.length > 4 ? '...' : ''}</p>
+    `;
+
+    card.querySelector('.start-rt-btn').addEventListener('click', () => startWorkout(rt.id));
+    card.querySelector('.edit-rt-btn').addEventListener('click', () => openRoutineEditor(rt.id));
+    card.querySelector('.delete-rt-btn').addEventListener('click', () => deleteRoutine(rt.id));
+
+    container.appendChild(card);
+  });
+}
+
+function deleteRoutine(id) {
+  appData.routines = appData.routines.filter(r => r.id !== id);
+  saveData();
+  renderAll();
+  showToast('Routine deleted');
+}
+
+// --- Routine Editor Modal ---
+function openRoutineEditor(routineId = null) {
+  currentEditingRoutineId = routineId;
+  const nameInput = document.getElementById('routine-name-input');
+  const titleEl = document.getElementById('routine-editor-title');
+
+  if (routineId) {
+    const routine = appData.routines.find(r => r.id === routineId);
+    if (routine) {
+      titleEl.textContent = 'Edit Routine';
+      nameInput.value = routine.name;
+      currentEditingRoutineExercises = routine.exercises ? [...routine.exercises] : [];
+    }
+  } else {
+    titleEl.textContent = 'Create Routine';
+    nameInput.value = '';
+    currentEditingRoutineExercises = [];
+  }
+
+  renderRoutineEditorExercisesList();
+  document.getElementById('routine-editor-modal').classList.remove('hidden');
+}
+
+function renderRoutineEditorExercisesList() {
+  const listEl = document.getElementById('routine-exercises-list');
+  if (!listEl) return;
+  listEl.innerHTML = '';
+
+  currentEditingRoutineExercises.forEach((item, idx) => {
+    const exObj = getExerciseById(item.exerciseId);
+    const li = document.createElement('li');
+    li.className = 'food-item';
+    li.innerHTML = `
+      <div class="food-details">
+        <span class="food-main">${escapeHtml(exObj.name)}</span>
+        <span class="food-sub">${exObj.primary_muscles ? exObj.primary_muscles.join(', ') : 'General'}</span>
+      </div>
+      <div style="display: flex; align-items: center; gap: 8px;">
+        <label style="font-size: 0.75rem; color: var(--text-muted);">Target Sets:</label>
+        <input type="number" class="set-input sets-count-input" value="${item.targetSets || 3}" min="1" max="15">
+        <button type="button" class="delete-btn remove-ex-btn" aria-label="Remove exercise">
+          <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none">
+            <polyline points="3 6 5 6 21 6"></polyline>
+            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+          </svg>
+        </button>
+      </div>
+    `;
+
+    li.querySelector('.sets-count-input').addEventListener('input', (e) => {
+      item.targetSets = parseInt(e.target.value, 10) || 3;
+    });
+
+    li.querySelector('.remove-ex-btn').addEventListener('click', () => {
+      currentEditingRoutineExercises.splice(idx, 1);
+      renderRoutineEditorExercisesList();
+    });
+
+    listEl.appendChild(li);
+  });
+}
+
+// --- Exercise Picker Modal ---
+function openExercisePicker(callback) {
+  exercisePickerCallback = callback;
+  document.getElementById('exercise-search-input').value = '';
+  document.getElementById('exercise-muscle-filter').value = '';
+  document.getElementById('exercise-category-filter').value = '';
+  renderExercisePickerList();
+  document.getElementById('exercise-picker-modal').classList.remove('hidden');
+}
+
+function renderExercisePickerList() {
+  const container = document.getElementById('exercise-picker-list');
+  if (!container) return;
+  container.innerHTML = '';
+
+  const query = document.getElementById('exercise-search-input').value.toLowerCase().trim();
+  const muscleFilter = document.getElementById('exercise-muscle-filter').value;
+  const categoryFilter = document.getElementById('exercise-category-filter').value;
+
+  // Merge custom + repdb
+  const allExercises = [
+    ...(appData.customExercises || []),
+    ...repdbExerciseLibrary.map(r => ({
+      id: r.id || r.slug,
+      name: r.name || r.name_en,
+      category: r.category || 'strength',
+      primary_muscles: r.primary_muscles ? r.primary_muscles.map(formatMuscleName) : [formatMuscleName(r.body_part)],
+      images: r.images
+    }))
+  ];
+
+  const filtered = allExercises.filter(ex => {
+    const matchQuery = !query || ex.name.toLowerCase().includes(query);
+    const matchMuscle = !muscleFilter || (ex.primary_muscles && ex.primary_muscles.includes(muscleFilter));
+    const matchCategory = !categoryFilter || ex.category === categoryFilter;
+    return matchQuery && matchMuscle && matchCategory;
+  }).slice(0, 30);
+
+  if (filtered.length === 0) {
+    container.innerHTML = '<p class="section-desc" style="text-align: center; padding: 12px;">No exercises found.</p>';
+    return;
+  }
+
+  filtered.forEach(ex => {
+    const item = document.createElement('div');
+    item.className = 'api-result-item';
+    const muscleStr = ex.primary_muscles ? ex.primary_muscles.join(', ') : 'General';
+
+    item.innerHTML = `
+      <div class="api-item-info">
+        <span class="api-item-title">${escapeHtml(ex.name)} ${ex.isCustom ? '<span class="badge">Custom</span>' : ''}</span>
+        <span class="api-item-sub">${muscleStr} • ${ex.category || 'strength'}</span>
+      </div>
+    `;
+
+    item.addEventListener('click', () => {
+      document.getElementById('exercise-picker-modal').classList.add('hidden');
+      if (exercisePickerCallback) {
+        exercisePickerCallback(getExerciseById(ex.id));
+      }
+    });
+
+    container.appendChild(item);
+  });
+}
+
+// --- Exercise Detail Modal ---
+function openExerciseDetailModal(exerciseId) {
+  const ex = getExerciseById(exerciseId);
+  document.getElementById('exercise-detail-title').textContent = ex.name;
+
+  const bodyEl = document.getElementById('exercise-detail-body');
+  const stats = getExerciseStats(exerciseId);
+
+  // Format muscle names for display text
+  const primaryNames = (ex.primary_muscles || []).map(formatMuscleName).join(', ');
+  const secondaryNames = (ex.secondary_muscles || []).map(formatMuscleName).join(', ');
+
+  // Get muscle diagram image URLs
+  const primaryMuscleKey = ex.primary_muscles && ex.primary_muscles[0] ? ex.primary_muscles[0].toLowerCase().replace(/_/g, '-') : null;
+  const secondaryMuscleKeys = (ex.secondary_muscles || []).map(m => m.toLowerCase().replace(/_/g, '-'));
+
+  const primaryImgUrl = primaryMuscleKey ? `./muscles/${primaryMuscleKey}.webp` : null;
+
+  bodyEl.innerHTML = `
+    <!-- Muscle Diagrams Grid -->
+    <div class="muscle-diagrams-container">
+      <div class="muscle-diagram-card">
+        <span class="badge" style="background: rgba(16, 185, 129, 0.2); color: var(--primary); border: 1px solid var(--primary); align-self: flex-start;">Primary: ${primaryNames || 'General'}</span>
+        ${primaryImgUrl ? `<img src="${primaryImgUrl}" alt="${primaryNames}" class="muscle-diagram-img" onerror="this.style.display='none'">` : ''}
+      </div>
+      ${secondaryMuscleKeys.length > 0 ? `
+        <div class="muscle-diagram-card">
+          <span class="badge" style="background: rgba(59, 130, 246, 0.2); color: #3b82f6; border: 1px solid #3b82f6; align-self: flex-start;">Secondary: ${secondaryNames}</span>
+          <div class="secondary-muscles-grid">
+            ${secondaryMuscleKeys.map(secKey => `
+              <img src="./muscles/${secKey}.webp" alt="${secKey}" class="muscle-diagram-img" onerror="this.style.display='none'">
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
+    </div>
+
+    <div class="preview-macros-row" style="margin-top: 8px;">
+      <span>Target: ${primaryNames}</span>
+      <span>Category: ${ex.category || 'strength'}</span>
+    </div>
+
+    <div class="card" style="background: #09090b; padding: 10px;">
+      <h4 style="font-size: 0.85rem; color: var(--text-muted);">Personal Records</h4>
+      <div style="font-size: 0.85rem; font-weight: 700; margin-top: 4px;">
+        Max Weight: ${stats.maxWeight} lbs | Best Set: ${stats.bestSet}
+      </div>
+    </div>
+
+    ${ex.instructions && ex.instructions.length > 0 ? `
+      <div>
+        <h4 style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 4px;">Instructions</h4>
+        <ol style="font-size: 0.82rem; padding-left: 18px; color: var(--text-main);">
+          ${ex.instructions.map(inst => `<li style="margin-bottom: 4px;">${escapeHtml(inst)}</li>`).join('')}
+        </ol>
+      </div>
+    ` : ''}
+  `;
+
+  startExerciseAnimation(ex);
+  document.getElementById('exercise-detail-modal').classList.remove('hidden');
+}
+
+// --- Active Workout Engine ---
+function startWorkout(routineId = null) {
+  let routineName = 'Empty Workout';
+  let initialExercises = [];
+
+  if (routineId) {
+    const rt = appData.routines.find(r => r.id === routineId);
+    if (rt) {
+      routineName = rt.name;
+      initialExercises = (rt.exercises || []).map(item => {
+        const exObj = getExerciseById(item.exerciseId);
+        const targetSetsCount = Number(item.targetSets) || 3;
+        const sets = [];
+        for (let i = 1; i <= targetSetsCount; i++) {
+          sets.push({ setNum: i, weight: '', reps: '', completed: false });
+        }
+        return {
+          exerciseId: item.exerciseId,
+          name: exObj.name,
+          sets
+        };
+      });
+    }
+  }
+
+  activeWorkout = {
+    id: 'workout_' + Date.now(),
+    routineName,
+    startTime: Date.now(),
+    exercises: initialExercises
+  };
+
+  document.getElementById('active-workout-title').textContent = routineName;
+  document.getElementById('active-workout-view').classList.remove('hidden');
+
+  if (activeWorkoutTimerInterval) clearInterval(activeWorkoutTimerInterval);
+  activeWorkoutTimerInterval = setInterval(updateActiveWorkoutTimer, 1000);
+  updateActiveWorkoutTimer();
+
+  renderActiveWorkout();
+}
+
+function updateActiveWorkoutTimer() {
+  if (!activeWorkout) return;
+  const elapsedSec = Math.floor((Date.now() - activeWorkout.startTime) / 1000);
+  const timerEl = document.getElementById('active-workout-timer');
+  if (timerEl) {
+    timerEl.textContent = formatDurationString(elapsedSec);
+  }
+}
+
+function formatDurationString(totalSec) {
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+
+  const pMins = String(mins).padStart(2, '0');
+  const pSecs = String(secs).padStart(2, '0');
+
+  if (hrs > 0) {
+    const pHrs = String(hrs).padStart(2, '0');
+    return `${pHrs}:${pMins}:${pSecs}`;
+  }
+  return `${pMins}:${pSecs}`;
+}
+
+function renderActiveWorkout() {
+  const container = document.getElementById('active-workout-exercises-container');
+  if (!container || !activeWorkout) return;
+  container.innerHTML = '';
+
+  if (activeWorkout.exercises.length === 0) {
+    container.innerHTML = '<p class="section-desc" style="text-align: center; padding: 20px;">No exercises added yet. Click "+ Add Exercise" below to start!</p>';
+    return;
+  }
+
+  activeWorkout.exercises.forEach((exItem, exIdx) => {
+    const card = document.createElement('div');
+    card.className = 'active-exercise-card';
+    const stats = getExerciseStats(exItem.exerciseId);
+
+    card.innerHTML = `
+      <div class="exercise-card-header">
+        <div class="exercise-title-group">
+          <span class="exercise-title-clickable" data-id="${exItem.exerciseId}">
+            ${escapeHtml(exItem.name)} ℹ️
+          </span>
+          <span class="exercise-stats-sub">Max: ${stats.maxWeight} lbs | Best: ${stats.bestSet}</span>
+        </div>
+        <button class="delete-btn remove-workout-ex-btn" data-idx="${exIdx}">
+          <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none">
+            <polyline points="3 6 5 6 21 6"></polyline>
+            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+          </svg>
+        </button>
+      </div>
+
+      <table class="set-table">
+        <thead>
+          <tr>
+            <th>Set</th>
+            <th>Last</th>
+            <th>Lbs</th>
+            <th>Reps</th>
+            <th>✓</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${exItem.sets.map((set, setIdx) => `
+            <tr class="set-row ${set.completed ? 'completed-set' : ''}">
+              <td class="set-num-badge">${set.setNum}</td>
+              <td style="font-size: 0.75rem; color: var(--text-muted);">${stats.lastSession.split(',')[setIdx] || '-'}</td>
+              <td>
+                <input type="number" class="form-group input set-input set-weight-input" data-ex="${exIdx}" data-set="${setIdx}" value="${set.weight}" placeholder="135">
+              </td>
+              <td>
+                <input type="number" class="form-group input set-input set-reps-input" data-ex="${exIdx}" data-set="${setIdx}" value="${set.reps}" placeholder="10">
+              </td>
+              <td>
+                <button class="set-check-btn ${set.completed ? 'checked' : ''}" data-ex="${exIdx}" data-set="${setIdx}">
+                  ${set.completed ? '✓' : ''}
+                </button>
+              </td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+
+      <button class="btn btn-xs btn-outline add-set-btn" data-ex="${exIdx}" style="margin-top: 4px;">
+        + Add Set
+      </button>
+    `;
+
+    // Listeners inside exercise card
+    card.querySelector('.exercise-title-clickable').addEventListener('click', () => {
+      openExerciseDetailModal(exItem.exerciseId);
+    });
+
+    card.querySelector('.remove-workout-ex-btn').addEventListener('click', () => {
+      activeWorkout.exercises.splice(exIdx, 1);
+      renderActiveWorkout();
+    });
+
+    card.querySelector('.add-set-btn').addEventListener('click', () => {
+      const newSetNum = exItem.sets.length + 1;
+      const lastWeight = exItem.sets.length > 0 ? exItem.sets[exItem.sets.length - 1].weight : '';
+      const lastReps = exItem.sets.length > 0 ? exItem.sets[exItem.sets.length - 1].reps : '';
+      exItem.sets.push({ setNum: newSetNum, weight: lastWeight, reps: lastReps, completed: false });
+      renderActiveWorkout();
+    });
+
+    card.querySelectorAll('.set-weight-input').forEach(input => {
+      input.addEventListener('input', (e) => {
+        const setI = e.target.dataset.set;
+        exItem.sets[setI].weight = e.target.value;
+      });
+    });
+
+    card.querySelectorAll('.set-reps-input').forEach(input => {
+      input.addEventListener('input', (e) => {
+        const setI = e.target.dataset.set;
+        exItem.sets[setI].reps = e.target.value;
+      });
+    });
+
+    card.querySelectorAll('.set-check-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const setI = btn.dataset.set;
+        const setObj = exItem.sets[setI];
+        setObj.completed = !setObj.completed;
+
+        if (setObj.completed) {
+          startRestTimer(90);
+        }
+
+        renderActiveWorkout();
+      });
+    });
+
+    container.appendChild(card);
+  });
+}
+
+function finishActiveWorkout() {
+  if (!activeWorkout) return;
+
+  const totalCompletedSets = activeWorkout.exercises.reduce((sum, ex) => {
+    return sum + ex.sets.filter(s => s.completed).length;
+  }, 0);
+
+  if (totalCompletedSets === 0) {
+    if (!confirm('No completed sets logged. Finish workout anyway?')) return;
+  }
+
+  const elapsedSec = Math.floor((Date.now() - activeWorkout.startTime) / 1000);
+  const durationStr = formatDurationString(elapsedSec);
+
+  let totalVolume = 0;
+  const processedExercises = [];
+
+  activeWorkout.exercises.forEach(exItem => {
+    const completedSets = exItem.sets.filter(s => s.completed);
+    if (completedSets.length > 0) {
+      completedSets.forEach(s => {
+        totalVolume += (Number(s.weight) || 0) * (Number(s.reps) || 0);
+      });
+
+      updateExerciseStats(exItem.exerciseId, completedSets);
+
+      processedExercises.push({
+        exerciseId: exItem.exerciseId,
+        name: exItem.name,
+        sets: completedSets
+      });
+    }
+  });
+
+  const sessionEntry = {
+    id: activeWorkout.id,
+    routineName: activeWorkout.routineName,
+    date: getTodayDateStr(),
+    timestamp: Date.now(),
+    durationStr,
+    totalVolume,
+    exercises: processedExercises
+  };
+
+  if (!appData.workoutHistory) appData.workoutHistory = [];
+  appData.workoutHistory.push(sessionEntry);
+  saveData();
+
+  if (activeWorkoutTimerInterval) {
+    clearInterval(activeWorkoutTimerInterval);
+    activeWorkoutTimerInterval = null;
+  }
+  stopRestTimer();
+
+  activeWorkout = null;
+  document.getElementById('active-workout-view').classList.add('hidden');
+
+  renderAll();
+
+  // Switch to History subtab
+  const historyTabBtn = document.querySelector('.seg-tab[data-workout-subtab="history-subtab"]');
+  if (historyTabBtn) historyTabBtn.click();
+
+  showToast('Workout saved! Excellent work! 💪');
+}
+
+function cancelActiveWorkout() {
+  if (!confirm('Discard active workout? Progress will not be saved.')) return;
+
+  if (activeWorkoutTimerInterval) {
+    clearInterval(activeWorkoutTimerInterval);
+    activeWorkoutTimerInterval = null;
+  }
+  stopRestTimer();
+
+  activeWorkout = null;
+  document.getElementById('active-workout-view').classList.add('hidden');
+  showToast('Workout cancelled');
+}
+
+// --- Rest Timer Engine (iPhone Safari Safe) ---
+function startRestTimer(seconds = 90) {
+  restTimerEndTime = Date.now() + seconds * 1000;
+  updateRestTimerDisplay();
+  if (!restTimerInterval) {
+    restTimerInterval = setInterval(updateRestTimerDisplay, 500);
+  }
+}
+
+function adjustRestTimer(deltaSeconds) {
+  if (!restTimerEndTime) {
+    startRestTimer(Math.max(15, deltaSeconds));
+    return;
+  }
+  restTimerEndTime += deltaSeconds * 1000;
+  updateRestTimerDisplay();
+}
+
+function stopRestTimer() {
+  if (restTimerInterval) {
+    clearInterval(restTimerInterval);
+    restTimerInterval = null;
+  }
+  restTimerEndTime = null;
+  document.getElementById('rest-timer-banner').classList.add('hidden');
+}
+
+function updateRestTimerDisplay() {
+  if (!restTimerEndTime) return;
+  const remainingMs = restTimerEndTime - Date.now();
+  if (remainingMs <= 0) {
+    stopRestTimer();
+    showToast('⏰ Rest Timer Complete!');
+    return;
+  }
+
+  const totalSec = Math.ceil(remainingMs / 1000);
+  const mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
+  const secs = String(totalSec % 60).padStart(2, '0');
+
+  const clockEl = document.getElementById('rest-timer-countdown');
+  const bannerEl = document.getElementById('rest-timer-banner');
+  if (clockEl) clockEl.textContent = `${mins}:${secs}`;
+  if (bannerEl) bannerEl.classList.remove('hidden');
+}
+
+// --- Monthly Interactive Workout Calendar & History Inspector ---
+function renderWorkoutCalendar() {
+  const monthYearHeader = document.getElementById('calendar-month-year');
+  const grid = document.getElementById('calendar-grid');
+  if (!grid || !monthYearHeader) return;
+
+  const dateObj = new Date(calendarYear, calendarMonth, 1);
+  const monthName = dateObj.toLocaleString('default', { month: 'long' });
+  monthYearHeader.textContent = `${monthName} ${calendarYear}`;
+
+  grid.innerHTML = '';
+
+  const firstDayIndex = dateObj.getDay();
+  const daysInMonth = new Date(calendarYear, calendarMonth + 1, 0).getDate();
+
+  // Workout dates map: YYYY-MM-DD -> array of workout sessions
+  const workoutMap = {};
+  (appData.workoutHistory || []).forEach(w => {
+    if (!workoutMap[w.date]) workoutMap[w.date] = [];
+    workoutMap[w.date].push(w);
+  });
+
+  // Empty cells preceding 1st day
+  for (let i = 0; i < firstDayIndex; i++) {
+    const emptyCell = document.createElement('div');
+    emptyCell.className = 'calendar-day empty';
+    grid.appendChild(emptyCell);
+  }
+
+  // Days of month
+  for (let day = 1; day <= daysInMonth; day++) {
+    const mStr = String(calendarMonth + 1).padStart(2, '0');
+    const dStr = String(day).padStart(2, '0');
+    const dateKey = `${calendarYear}-${mStr}-${dStr}`;
+
+    const dayCell = document.createElement('div');
+    dayCell.className = 'calendar-day';
+    if (selectedCalendarDateStr === dateKey) dayCell.classList.add('selected');
+
+    const hasWorkouts = workoutMap[dateKey] && workoutMap[dateKey].length > 0;
+    if (hasWorkouts) {
+      dayCell.classList.add('workout-day');
+      dayCell.innerHTML = `<span>${day}</span><div class="calendar-dot"></div>`;
+    } else {
+      dayCell.textContent = day;
+    }
+
+    dayCell.addEventListener('click', () => {
+      selectedCalendarDateStr = dateKey;
+      renderWorkoutCalendar();
+      if (hasWorkouts) {
+        showDayLog(dateKey, workoutMap[dateKey]);
+      } else {
+        document.getElementById('selected-day-log').classList.add('hidden');
+      }
+    });
+
+    grid.appendChild(dayCell);
+  }
+}
+
+function showDayLog(dateKey, sessions) {
+  const container = document.getElementById('selected-day-log');
+  const titleEl = document.getElementById('selected-log-date-title');
+  const contentEl = document.getElementById('selected-log-content');
+  if (!container || !contentEl) return;
+
+  titleEl.textContent = `Workouts on ${dateKey}`;
+  contentEl.innerHTML = '';
+
+  sessions.forEach(sess => {
+    const sessCard = document.createElement('div');
+    sessCard.className = 'card';
+    sessCard.style.background = '#09090b';
+    sessCard.style.padding = '12px';
+    sessCard.style.marginBottom = '10px';
+
+    sessCard.innerHTML = `
+      <div class="meal-header" style="margin-bottom: 8px;">
+        <div>
+          <h4 style="font-size: 1rem;">${escapeHtml(sess.routineName)}</h4>
+          <span class="section-desc">Duration: ${sess.durationStr} | Vol: ${sess.totalVolume} lbs</span>
+        </div>
+        <button class="delete-btn delete-sess-btn" data-id="${sess.id}">
+          <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none">
+            <polyline points="3 6 5 6 21 6"></polyline>
+            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+          </svg>
+        </button>
+      </div>
+
+      <div class="food-list">
+        ${(sess.exercises || []).map(ex => `
+          <div style="font-size: 0.85rem; padding: 4px 0; border-bottom: 1px dashed var(--card-border);">
+            <strong style="color: var(--primary);">${escapeHtml(ex.name)}:</strong>
+            <span style="color: var(--text-muted); margin-left: 6px;">
+              ${ex.sets.map(s => `${s.weight}lbs x ${s.reps}`).join(', ')}
+            </span>
+          </div>
+        `).join('')}
+      </div>
+    `;
+
+    sessCard.querySelector('.delete-sess-btn').addEventListener('click', () => {
+      deleteWorkoutSession(sess.id);
+    });
+
+    contentEl.appendChild(sessCard);
+  });
+
+  container.classList.remove('hidden');
+}
+
+function deleteWorkoutSession(id) {
+  appData.workoutHistory = (appData.workoutHistory || []).filter(w => w.id !== id);
+  saveData();
+  renderAll();
+  document.getElementById('selected-day-log').classList.add('hidden');
+  showToast('Workout session deleted');
+}
+
+function renderRecentWorkoutsList() {
+  const container = document.getElementById('recent-workouts-list');
+  if (!container) return;
+  container.innerHTML = '';
+
+  const history = appData.workoutHistory || [];
+  if (history.length === 0) {
+    container.innerHTML = '<p class="section-desc" style="font-style: italic;">No completed workout sessions logged yet.</p>';
+    return;
+  }
+
+  const recent = [...history].reverse().slice(0, 10);
+  recent.forEach(sess => {
+    const li = document.createElement('li');
+    li.className = 'food-item';
+    li.innerHTML = `
+      <div class="food-details">
+        <span class="food-main">${escapeHtml(sess.routineName)} <span class="food-grams">(${sess.date})</span></span>
+        <span class="food-sub">Duration: ${sess.durationStr} • Vol: ${sess.totalVolume} lbs</span>
+      </div>
+      <button class="delete-btn delete-sess-btn" data-id="${sess.id}" aria-label="Delete session">
+        <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none">
+          <polyline points="3 6 5 6 21 6"></polyline>
+          <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+        </svg>
+      </button>
+    `;
+
+    li.querySelector('.delete-sess-btn').addEventListener('click', () => {
+      deleteWorkoutSession(sess.id);
+    });
+
+    container.appendChild(li);
+  });
+}
+

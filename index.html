@@ -1,0 +1,869 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no">
+  <title>FitLog - Fitness & Nutrition</title>
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#09090b">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="FitLog">
+  <link rel="apple-touch-icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%2310b981'/><path d='M30 50 L45 65 L70 35' stroke='white' stroke-width='10' stroke-linecap='round' stroke-linejoin='round' fill='none'/></svg>">
+  <link rel="stylesheet" href="style.css">
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+</head>
+<body>
+  <div id="app" class="app-container">
+    <!-- Header -->
+    <header class="app-header">
+      <h1 id="header-title">Nutrition</h1>
+      <span class="app-badge" id="header-subtitle">FitLog</span>
+    </header>
+
+    <!-- Main Content Area -->
+    <main class="main-content">
+      <!-- NUTRITION TAB -->
+      <section id="nutrition-tab" class="tab-content active">
+        <!-- Date Switcher -->
+        <div class="date-bar card">
+          <button id="prev-date-btn" class="btn btn-icon" aria-label="Previous Day">
+            <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2" fill="none"><path d="M15 18l-6-6 6-6"/></svg>
+          </button>
+          <div class="date-picker-wrapper">
+            <input type="date" id="date-picker-input" class="date-picker-hidden">
+            <button id="date-display-btn" class="date-display">
+              <span id="date-text">Today</span>
+              <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none"><path d="M6 9l6 6 6-6"/></svg>
+            </button>
+          </div>
+          <button id="next-date-btn" class="btn btn-icon" aria-label="Next Day">
+            <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2" fill="none"><path d="M9 18l6-6-6-6"/></svg>
+          </button>
+        </div>
+
+        <!-- Macro & Calorie Dashboard -->
+        <div class="dashboard-card card">
+          <div class="dashboard-header">
+            <h2>Daily Summary</h2>
+            <button id="today-jump-btn" class="btn btn-xs btn-outline">Go to Today</button>
+          </div>
+
+          <!-- Calories Progress -->
+          <div class="calorie-progress-block">
+            <div class="progress-labels">
+              <span class="label-title">Calories</span>
+              <span id="cal-summary-text" class="label-values">0 / 2000 kcal</span>
+            </div>
+            <div class="progress-bar-bg">
+              <div id="cal-progress-bar" class="progress-bar-fill cal-fill" style="width: 0%"></div>
+            </div>
+            <div id="cal-status-text" class="status-subtext">2000 kcal left</div>
+          </div>
+
+          <!-- Macros Grid -->
+          <div class="macros-grid">
+            <!-- Protein -->
+            <div class="macro-card">
+              <div class="macro-header">
+                <span class="macro-name protein-color">Protein</span>
+                <span id="protein-val-text" class="macro-val">0 / 150g</span>
+              </div>
+              <div class="progress-bar-bg small">
+                <div id="protein-progress-bar" class="progress-bar-fill protein-fill" style="width: 0%"></div>
+              </div>
+              <span id="protein-status-text" class="macro-status">150g left</span>
+            </div>
+
+            <!-- Carbs -->
+            <div class="macro-card">
+              <div class="macro-header">
+                <span class="macro-name carbs-color">Carbs</span>
+                <span id="carbs-val-text" class="macro-val">0 / 200g</span>
+              </div>
+              <div class="progress-bar-bg small">
+                <div id="carbs-progress-bar" class="progress-bar-fill carbs-fill" style="width: 0%"></div>
+              </div>
+              <span id="carbs-status-text" class="macro-status">200g left</span>
+            </div>
+
+            <!-- Fat -->
+            <div class="macro-card">
+              <div class="macro-header">
+                <span class="macro-name fat-color">Fat</span>
+                <span id="fat-val-text" class="macro-val">0 / 65g</span>
+              </div>
+              <div class="progress-bar-bg small">
+                <div id="fat-progress-bar" class="progress-bar-fill fat-fill" style="width: 0%"></div>
+              </div>
+              <span id="fat-status-text" class="macro-status">65g left</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Daily Repeats Collapsible Section -->
+        <div class="card repeats-section">
+          <div class="repeats-header" id="repeats-toggle-btn">
+            <div class="repeats-title">
+              <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 014-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 01-4 4H3"/></svg>
+              <span>Daily Repeats Templates</span>
+              <span id="repeats-count-badge" class="badge">0</span>
+            </div>
+            <svg id="repeats-chevron" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none"><path d="M6 9l6 6 6-6"/></svg>
+          </div>
+          <div id="repeats-content" class="repeats-content hidden">
+            <p class="section-desc">Items added here automatically auto-log into new daily records once.</p>
+            <div id="repeats-list" class="repeats-list">
+              <!-- Dynamically populated -->
+            </div>
+            <button id="open-add-repeat-modal-btn" class="btn btn-secondary btn-full">
+              + Add New Repeat Template
+            </button>
+          </div>
+        </div>
+
+        <!-- Custom Meals / Recipe Builder Collapsible Section -->
+        <div class="card repeats-section" id="mymeals-section">
+          <div class="repeats-header" id="mymeals-toggle-btn">
+            <div class="repeats-title">
+              <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+              <span>My Custom Meals & Recipes</span>
+              <span id="mymeals-count-badge" class="badge">0</span>
+            </div>
+            <svg id="mymeals-chevron" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none"><path d="M6 9l6 6 6-6"/></svg>
+          </div>
+          <div id="mymeals-content" class="repeats-content hidden">
+            <p class="section-desc">Create custom multi-ingredient recipes and log them easily with batch serving sizes.</p>
+            <div id="mymeals-list" class="repeats-list">
+              <!-- Dynamically populated -->
+            </div>
+            <button id="open-create-meal-modal-btn" class="btn btn-secondary btn-full">
+              + Create New Custom Meal / Recipe
+            </button>
+          </div>
+        </div>
+
+        <!-- Meal Slots -->
+        <div class="meals-container">
+          <!-- Breakfast -->
+          <div class="meal-card card" data-meal="Breakfast">
+            <div class="meal-header">
+              <div class="meal-title-group">
+                <h3>Breakfast</h3>
+                <span class="meal-calories" id="breakfast-cal-total">0 kcal</span>
+              </div>
+              <button class="btn btn-sm btn-primary add-food-btn" data-meal="Breakfast">+ Add Food</button>
+            </div>
+            <ul class="food-list" id="breakfast-food-list">
+              <!-- Dynamically filled -->
+            </ul>
+          </div>
+
+          <!-- Lunch -->
+          <div class="meal-card card" data-meal="Lunch">
+            <div class="meal-header">
+              <div class="meal-title-group">
+                <h3>Lunch</h3>
+                <span class="meal-calories" id="lunch-cal-total">0 kcal</span>
+              </div>
+              <button class="btn btn-sm btn-primary add-food-btn" data-meal="Lunch">+ Add Food</button>
+            </div>
+            <ul class="food-list" id="lunch-food-list">
+              <!-- Dynamically filled -->
+            </ul>
+          </div>
+
+          <!-- Dinner -->
+          <div class="meal-card card" data-meal="Dinner">
+            <div class="meal-header">
+              <div class="meal-title-group">
+                <h3>Dinner</h3>
+                <span class="meal-calories" id="dinner-cal-total">0 kcal</span>
+              </div>
+              <button class="btn btn-sm btn-primary add-food-btn" data-meal="Dinner">+ Add Food</button>
+            </div>
+            <ul class="food-list" id="dinner-food-list">
+              <!-- Dynamically filled -->
+            </ul>
+          </div>
+
+          <!-- Snacks -->
+          <div class="meal-card card" data-meal="Snacks">
+            <div class="meal-header">
+              <div class="meal-title-group">
+                <h3>Snacks</h3>
+                <span class="meal-calories" id="snacks-cal-total">0 kcal</span>
+              </div>
+              <button class="btn btn-sm btn-primary add-food-btn" data-meal="Snacks">+ Add Food</button>
+            </div>
+            <ul class="food-list" id="snacks-food-list">
+              <!-- Dynamically filled -->
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- WORKOUTS TAB -->
+      <section id="workouts-tab" class="tab-content">
+        <!-- Workouts Sub-Navigation -->
+        <div class="segmented-tabs">
+          <button class="seg-tab active" data-workout-subtab="routines-subtab">Routines</button>
+          <button class="seg-tab" data-workout-subtab="history-subtab">History & Calendar</button>
+        </div>
+
+        <!-- Quick Action: Start Empty Workout -->
+        <button id="start-empty-workout-btn" class="btn btn-primary btn-full" style="padding: 14px; font-size: 1rem;">
+          ⚡ Start Empty Workout
+        </button>
+
+        <!-- SUBTAB 1: Routines List -->
+        <div id="workout-subtab-routines-subtab" class="workout-subtab-panel active">
+          <div class="dashboard-header" style="margin-top: 10px; margin-bottom: 8px;">
+            <h2>My Routines</h2>
+            <button id="open-routine-editor-btn" class="btn btn-xs btn-outline">+ New Routine</button>
+          </div>
+          <div id="routines-list" class="meals-container">
+            <!-- Dynamically populated routines -->
+          </div>
+          
+          <button id="open-exercise-library-btn" class="btn btn-secondary btn-full" style="margin-top: 10px;">
+            📖 Explore Exercise Library
+          </button>
+        </div>
+
+        <!-- SUBTAB 2: History & Calendar -->
+        <div id="workout-subtab-history-subtab" class="workout-subtab-panel">
+          <!-- Monthly Calendar Card -->
+          <div class="card calendar-card">
+            <div class="calendar-header">
+              <button id="prev-month-btn" class="btn btn-icon btn-xs" aria-label="Previous Month">&lt;</button>
+              <h3 id="calendar-month-year">December 2026</h3>
+              <button id="next-month-btn" class="btn btn-icon btn-xs" aria-label="Next Month">&gt;</button>
+            </div>
+            <div class="calendar-weekdays">
+              <span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span>
+            </div>
+            <div id="calendar-grid" class="calendar-grid">
+              <!-- Dynamically populated days -->
+            </div>
+          </div>
+
+          <!-- Selected Day Log Inspector -->
+          <div id="selected-day-log" class="card hidden" style="margin-top: 12px;">
+            <div class="modal-header" style="margin-bottom: 8px;">
+              <h3 id="selected-log-date-title">Workout Details</h3>
+              <button id="close-selected-log-btn" class="btn btn-xs btn-ghost">&times;</button>
+            </div>
+            <div id="selected-log-content">
+              <!-- Dynamically populated -->
+            </div>
+          </div>
+
+          <!-- Compact Recent Sessions List -->
+          <div class="card" style="margin-top: 12px;">
+            <h3 style="font-size: 1rem; margin-bottom: 10px;">Recent Sessions</h3>
+            <div id="recent-workouts-list" class="food-list">
+              <!-- Dynamically populated -->
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SETTINGS TAB -->
+      <section id="settings-tab" class="tab-content">
+        <!-- Goal Calculator Card -->
+        <div class="card settings-card">
+          <h2>Macro & Calorie Goal Calculator</h2>
+          <p class="section-desc">Calculate recommended daily targets based on your body and goals.</p>
+          <form id="calculator-form" class="form-grid">
+            <div class="form-row split-2">
+              <div class="form-group">
+                <label for="calc-weight">Weight (lbs)</label>
+                <input type="number" id="calc-weight" min="50" max="700" placeholder="170" required>
+              </div>
+              <div class="form-group">
+                <label for="calc-height">Height (inches)</label>
+                <input type="number" id="calc-height" min="36" max="96" placeholder="70" required>
+              </div>
+            </div>
+
+            <div class="form-row split-2">
+              <div class="form-group">
+                <label for="calc-age">Age</label>
+                <input type="number" id="calc-age" min="12" max="120" placeholder="28" required>
+              </div>
+              <div class="form-group">
+                <label for="calc-sex">Biological Sex</label>
+                <select id="calc-sex" required>
+                  <option value="male">Male</option>
+                  <option value="female">Female</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="calc-activity">Activity Level</label>
+              <select id="calc-activity" required>
+                <option value="1.2">Sedentary (desk job, little exercise)</option>
+                <option value="1.375">Lightly Active (1-3 workouts/wk)</option>
+                <option value="1.55" selected>Moderately Active (3-5 workouts/wk)</option>
+                <option value="1.725">Very Active (6-7 workouts/wk)</option>
+                <option value="1.9">Extra Active (intense workouts / physical job)</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="calc-goal">Primary Goal</label>
+              <select id="calc-goal" required>
+                <option value="lose">Weight Loss (-500 kcal/day)</option>
+                <option value="maintain" selected>Maintain Weight</option>
+                <option value="gain">Weight Gain (+300 kcal/day)</option>
+              </select>
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-full">Calculate & Apply Goals</button>
+          </form>
+        </div>
+
+        <!-- Target Overrides Card -->
+        <div class="card settings-card">
+          <h2>Manual Target Overrides</h2>
+          <p class="section-desc">Directly edit your daily calorie & macro targets.</p>
+          <form id="targets-form" class="form-grid">
+            <div class="form-group">
+              <label for="target-calories">Daily Calories (kcal)</label>
+              <input type="number" id="target-calories" min="500" max="10000" required>
+            </div>
+            <div class="form-row split-3">
+              <div class="form-group">
+                <label for="target-protein">Protein (g)</label>
+                <input type="number" id="target-protein" min="0" max="1000" required>
+              </div>
+              <div class="form-group">
+                <label for="target-carbs">Carbs (g)</label>
+                <input type="number" id="target-carbs" min="0" max="1000" required>
+              </div>
+              <div class="form-group">
+                <label for="target-fat">Fat (g)</label>
+                <input type="number" id="target-fat" min="0" max="1000" required>
+              </div>
+            </div>
+            <button type="submit" class="btn btn-secondary btn-full">Save Custom Goals</button>
+          </form>
+        </div>
+
+        <!-- Regional & API Settings Card -->
+        <div class="card settings-card">
+          <h2>Preferences & API Keys</h2>
+          <div class="form-group">
+            <label for="country-select">Country Location (OFF Search Filter)</label>
+            <select id="country-select" class="full-select">
+              <option value="Canada">Canada</option>
+              <option value="United States">United States</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="usda-api-key">USDA FoodData Central API Key (Optional Free Key)</label>
+            <input type="text" id="usda-api-key" placeholder="Paste USDA API Key (or DEMO_KEY)" autocomplete="off">
+            <span class="section-desc" style="margin-top: 2px;">Get a free key at <a href="https://api.nal.usda.gov/signup/" target="_blank" style="color: var(--primary);">api.nal.usda.gov</a>. Default fallback is <code>DEMO_KEY</code>.</span>
+          </div>
+          <div class="form-group" style="margin-top: 6px; text-align: center;">
+            <span class="section-desc" style="font-size: 0.75rem;">Exercise data by <a href="https://repdb.co" target="_blank" rel="noopener" style="color: var(--primary); text-decoration: underline;">RepDB (repdb.co)</a></span>
+          </div>
+        </div>
+
+        <!-- Data Backup & Restore Card -->
+        <div class="card settings-card">
+          <h2>Data Storage & Backup</h2>
+          <p class="section-desc">All data stored locally in your browser under <code>fitlog_data_v1</code>.</p>
+          <div class="backup-actions">
+            <button id="export-btn" class="btn btn-outline btn-full">
+              <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              Export Backup (JSON)
+            </button>
+            <input type="file" id="import-file-input" accept=".json" class="hidden">
+            <button id="import-btn" class="btn btn-outline btn-full">
+              <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              Import Backup (JSON)
+            </button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Navigation Bar -->
+    <nav class="bottom-nav">
+      <button class="nav-tab active" data-tab="nutrition-tab">
+        <svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="2" fill="none"><path d="M12 2a10 10 0 1 0 10 10H12V2z"/><path d="M12 2a10 10 0 0 1 10 10"/></svg>
+        <span>Nutrition</span>
+      </button>
+      <button class="nav-tab" data-tab="workouts-tab">
+        <svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="2" fill="none"><path d="M6.5 6.5h11M6.5 17.5h11M3 9.5v5M21 9.5v5M18 6.5v11M6 6.5v11"/></svg>
+        <span>Workouts</span>
+      </button>
+      <button class="nav-tab" data-tab="settings-tab">
+        <svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="2" fill="none"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>Settings</span>
+      </button>
+    </nav>
+
+    <!-- MODAL: Add Food Entry (Multi-mode) -->
+    <div id="add-food-modal" class="modal-overlay hidden" style="z-index: 110;">
+      <div class="modal-card card">
+        <div class="modal-header">
+          <h2 id="food-modal-title">Add Food Entry</h2>
+          <button id="close-food-modal-btn" class="btn btn-icon btn-ghost">&times;</button>
+        </div>
+        <input type="hidden" id="food-meal-slot">
+
+        <!-- Modal Sub-Navigation Tabs -->
+        <div class="segmented-tabs">
+          <button class="seg-tab active" data-modal-tab="search-tab">Search</button>
+          <button class="seg-tab" data-modal-tab="barcode-tab">Barcode</button>
+          <button class="seg-tab" data-modal-tab="manual-tab">Manual</button>
+          <button class="seg-tab" data-modal-tab="mymeals-tab">My Meals</button>
+        </div>
+
+        <!-- SUBTAB 1: Search -->
+        <div id="modal-tab-search-tab" class="modal-tab-panel active">
+          <!-- Source Toggle: Packaged (OFF) vs Whole Foods (USDA) -->
+          <div class="search-source-toggle">
+            <label class="toggle-option">
+              <input type="radio" name="search-source" value="off" checked>
+              <span>Packaged (OFF)</span>
+            </label>
+            <label class="toggle-option">
+              <input type="radio" name="search-source" value="usda">
+              <span>Whole Foods (USDA)</span>
+            </label>
+          </div>
+
+          <!-- Search Bar -->
+          <form id="food-search-form" class="search-form-row">
+            <input type="text" id="food-search-input" placeholder="Search foods (e.g. Oats, Greek Yogurt)..." autocomplete="off">
+            <button type="submit" class="btn btn-primary btn-sm">Search</button>
+          </form>
+
+          <!-- Search Status / Results -->
+          <div id="search-status-msg" class="section-desc hidden"></div>
+          <div id="search-results-list" class="api-results-list"></div>
+
+          <!-- Selected Item Quantity / Preview -->
+          <div id="search-item-preview" class="item-preview-card hidden">
+            <h3 id="preview-item-title">Selected Item</h3>
+            <span id="preview-item-source-badge" class="badge">OFF</span>
+            <div class="form-row split-2" style="margin-top: 10px;">
+              <div class="form-group">
+                <label for="preview-item-grams">Amount (grams/ml)</label>
+                <input type="number" id="preview-item-grams" min="1" value="100">
+              </div>
+              <div class="form-group">
+                <label>Calculated Calories</label>
+                <div id="preview-calculated-cal" class="preview-cal-display">0 kcal</div>
+              </div>
+            </div>
+            <div class="preview-macros-row">
+              <span id="preview-protein">Protein: 0g</span>
+              <span id="preview-carbs">Carbs: 0g</span>
+              <span id="preview-fat">Fat: 0g</span>
+            </div>
+            <button type="button" id="log-search-item-btn" class="btn btn-primary btn-full" style="margin-top: 10px;">Log to Selected Meal</button>
+          </div>
+        </div>
+
+        <!-- SUBTAB 2: Barcode -->
+        <div id="modal-tab-barcode-tab" class="modal-tab-panel">
+          <p class="section-desc">Scan product barcode using camera or enter barcode number below.</p>
+          
+          <div id="barcode-reader-container">
+            <div id="barcode-reader"></div>
+          </div>
+          
+          <div class="scanner-controls">
+            <button type="button" id="start-camera-btn" class="btn btn-secondary btn-full">📷 Open Rear Camera</button>
+            <button type="button" id="stop-camera-btn" class="btn btn-outline btn-full hidden">Close Camera</button>
+          </div>
+
+          <div class="manual-barcode-divider">
+            <span>OR ENTER BARCODE DIGITS</span>
+          </div>
+
+          <form id="manual-barcode-form" class="search-form-row">
+            <input type="number" id="manual-barcode-input" placeholder="e.g. 064200115873" autocomplete="off">
+            <button type="submit" class="btn btn-primary btn-sm">Lookup</button>
+          </form>
+
+          <div id="barcode-status-msg" class="section-desc hidden"></div>
+
+          <!-- Scanned Item Preview -->
+          <div id="barcode-item-preview" class="item-preview-card hidden">
+            <h3 id="barcode-preview-title">Scanned Item</h3>
+            <div class="form-row split-2" style="margin-top: 10px;">
+              <div class="form-group">
+                <label for="barcode-preview-grams">Amount (grams/ml)</label>
+                <input type="number" id="barcode-preview-grams" min="1" value="100">
+              </div>
+              <div class="form-group">
+                <label>Calculated Calories</label>
+                <div id="barcode-calculated-cal" class="preview-cal-display">0 kcal</div>
+              </div>
+            </div>
+            <div class="preview-macros-row">
+              <span id="barcode-preview-protein">Protein: 0g</span>
+              <span id="barcode-preview-carbs">Carbs: 0g</span>
+              <span id="barcode-preview-fat">Fat: 0g</span>
+            </div>
+            <button type="button" id="log-barcode-item-btn" class="btn btn-primary btn-full" style="margin-top: 10px;">Log to Selected Meal</button>
+          </div>
+        </div>
+
+        <!-- SUBTAB 3: Manual -->
+        <div id="modal-tab-manual-tab" class="modal-tab-panel">
+          <form id="food-form" class="form-grid">
+            <div class="form-group">
+              <label for="food-name">Food Name</label>
+              <input type="text" id="food-name" placeholder="e.g. Greek Yogurt with Honey" required>
+            </div>
+
+            <div class="form-row split-2">
+              <div class="form-group">
+                <label for="food-calories">Calories (kcal)</label>
+                <input type="number" id="food-calories" min="0" placeholder="180" required>
+              </div>
+              <div class="form-group">
+                <label for="food-grams">Serving Size (g/ml optional)</label>
+                <input type="number" id="food-grams" min="0" placeholder="200">
+              </div>
+            </div>
+
+            <div class="form-row split-3">
+              <div class="form-group">
+                <label for="food-protein">Protein (g)</label>
+                <input type="number" id="food-protein" step="0.1" min="0" placeholder="15" required>
+              </div>
+              <div class="form-group">
+                <label for="food-carbs">Carbs (g)</label>
+                <input type="number" id="food-carbs" step="0.1" min="0" placeholder="20" required>
+              </div>
+              <div class="form-group">
+                <label for="food-fat">Fat (g)</label>
+                <input type="number" id="food-fat" step="0.1" min="0" placeholder="3" required>
+              </div>
+            </div>
+
+            <div class="modal-actions">
+              <button type="button" id="cancel-food-modal-btn" class="btn btn-outline btn-full">Cancel</button>
+              <button type="submit" id="food-form-submit-btn" class="btn btn-primary btn-full">Add Entry</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- SUBTAB 4: My Meals -->
+        <div id="modal-tab-mymeals-tab" class="modal-tab-panel">
+          <p class="section-desc">Select one of your custom recipes/meals to log.</p>
+          <div id="modal-mymeals-list" class="repeats-list">
+            <!-- Dynamically populated -->
+          </div>
+          <button type="button" id="modal-open-builder-btn" class="btn btn-secondary btn-full" style="margin-top: 10px;">
+            + Create New Custom Meal / Recipe
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: Custom Meal / Recipe Builder -->
+    <div id="custom-meal-modal" class="modal-overlay hidden">
+      <div class="modal-card card">
+        <div class="modal-header">
+          <h2 id="custom-meal-modal-title">Create Custom Meal / Recipe</h2>
+          <button id="close-custom-meal-modal-btn" class="btn btn-icon btn-ghost">&times;</button>
+        </div>
+        <form id="custom-meal-form" class="form-grid">
+          <input type="hidden" id="custom-meal-id">
+
+          <div class="form-group">
+            <label for="meal-builder-name">Recipe / Meal Name</label>
+            <input type="text" id="meal-builder-name" placeholder="e.g. Post-Workout Smoothie" required>
+          </div>
+
+          <div class="form-group">
+            <label for="meal-builder-servings">Servings per Batch</label>
+            <input type="number" id="meal-builder-servings" min="1" step="0.5" value="1" required>
+          </div>
+
+          <div class="builder-ingredients-section">
+            <div class="ingredients-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+              <h3 style="font-size: 0.95rem;">Ingredients</h3>
+              <button type="button" id="open-add-ingredient-submodal-btn" class="btn btn-xs btn-primary">+ Add Ingredient</button>
+            </div>
+            <ul id="builder-ingredients-list" class="food-list">
+              <!-- Dynamically populated ingredients -->
+            </ul>
+          </div>
+
+          <!-- Total Batch & Per Serving Summary -->
+          <div class="meal-summary-box card" style="background: #09090b; padding: 12px; margin-top: 4px;">
+            <div class="summary-line" style="display: flex; justify-content: space-between; font-weight: 700;">
+              <span>Per Serving:</span>
+              <strong id="builder-per-serving-cal" style="color: var(--primary);">0 kcal</strong>
+            </div>
+            <div class="summary-sub" style="display: flex; gap: 12px; font-size: 0.8rem; color: var(--text-muted); margin-top: 4px;">
+              <span id="builder-per-serving-protein">P: 0g</span>
+              <span id="builder-per-serving-carbs">C: 0g</span>
+              <span id="builder-per-serving-fat">F: 0g</span>
+            </div>
+          </div>
+
+          <div class="modal-actions">
+            <button type="button" id="cancel-custom-meal-modal-btn" class="btn btn-outline btn-full">Cancel</button>
+            <button type="submit" class="btn btn-primary btn-full">Save Custom Meal</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- MODAL: Add Daily Repeat Template -->
+    <div id="add-repeat-modal" class="modal-overlay hidden">
+      <div class="modal-card card">
+        <div class="modal-header">
+          <h2>Add Daily Repeat Template</h2>
+          <button id="close-repeat-modal-btn" class="btn btn-icon btn-ghost">&times;</button>
+        </div>
+        <form id="repeat-form" class="form-grid">
+          <div class="form-group">
+            <label for="repeat-name">Food Name</label>
+            <input type="text" id="repeat-name" placeholder="e.g. Whey Protein Shake" required>
+          </div>
+
+          <div class="form-group">
+            <label for="repeat-meal-slot">Default Meal Slot</label>
+            <select id="repeat-meal-slot" required>
+              <option value="Breakfast">Breakfast</option>
+              <option value="Lunch">Lunch</option>
+              <option value="Dinner">Dinner</option>
+              <option value="Snacks" selected>Snacks</option>
+            </select>
+          </div>
+
+          <div class="form-row split-2">
+            <div class="form-group">
+              <label for="repeat-calories">Calories (kcal)</label>
+              <input type="number" id="repeat-calories" min="0" placeholder="140" required>
+            </div>
+            <div class="form-group">
+              <label for="repeat-grams">Serving Size (g/ml optional)</label>
+              <input type="number" id="repeat-grams" min="0" placeholder="30">
+            </div>
+          </div>
+
+          <div class="form-row split-3">
+            <div class="form-group">
+              <label for="repeat-protein">Protein (g)</label>
+              <input type="number" id="repeat-protein" step="0.1" min="0" placeholder="25" required>
+            </div>
+            <div class="form-group">
+              <label for="repeat-carbs">Carbs (g)</label>
+              <input type="number" id="repeat-carbs" step="0.1" min="0" placeholder="3" required>
+            </div>
+            <div class="form-group">
+              <label for="repeat-fat">Fat (g)</label>
+              <input type="number" id="repeat-fat" step="0.1" min="0" placeholder="2" required>
+            </div>
+          </div>
+
+          <div class="modal-actions">
+            <button type="button" id="cancel-repeat-modal-btn" class="btn btn-outline btn-full">Cancel</button>
+            <button type="submit" class="btn btn-primary btn-full">Save Template</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- OVERLAY / MODAL: Active Workout View -->
+    <div id="active-workout-view" class="modal-overlay hidden" style="z-index: 120; align-items: flex-start; padding: 0;">
+      <div class="active-workout-card">
+        <div class="active-workout-header">
+          <div>
+            <h2 id="active-workout-title">Active Workout</h2>
+            <div id="active-workout-timer" class="timer-badge">00:00:00</div>
+          </div>
+          <div style="display: flex; gap: 8px;">
+            <button id="cancel-workout-btn" class="btn btn-sm btn-ghost" style="color: var(--danger);">Cancel</button>
+            <button id="finish-workout-btn" class="btn btn-sm btn-primary">Finish</button>
+          </div>
+        </div>
+
+        <div id="active-workout-exercises-container" class="active-exercises-list">
+          <!-- Dynamically populated active exercise cards -->
+        </div>
+
+        <button id="active-add-exercise-btn" class="btn btn-secondary btn-full" style="margin-top: 16px;">
+          + Add Exercise
+        </button>
+      </div>
+    </div>
+
+    <!-- FLOATING REST TIMER BANNER -->
+    <div id="rest-timer-banner" class="rest-timer-banner hidden">
+      <div class="rest-timer-content">
+        <div class="rest-timer-info">
+          <span class="rest-timer-label">Rest Timer</span>
+          <span id="rest-timer-countdown" class="rest-timer-clock">01:30</span>
+        </div>
+        <div class="rest-timer-actions">
+          <button id="rest-minus-15" class="btn btn-xs btn-outline">-15s</button>
+          <button id="rest-plus-15" class="btn btn-xs btn-outline">+15s</button>
+          <button id="rest-preset-60" class="btn btn-xs btn-secondary">60s</button>
+          <button id="rest-preset-90" class="btn btn-xs btn-secondary">90s</button>
+          <button id="rest-preset-120" class="btn btn-xs btn-secondary">120s</button>
+          <button id="rest-skip" class="btn btn-xs btn-primary">Skip</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: Routine Creator / Editor -->
+    <div id="routine-editor-modal" class="modal-overlay hidden" style="z-index: 110;">
+      <div class="modal-card card">
+        <div class="modal-header">
+          <h2 id="routine-editor-title">Create Routine</h2>
+          <button id="close-routine-editor-btn" class="btn btn-icon btn-ghost">&times;</button>
+        </div>
+        <form id="routine-editor-form" class="form-grid">
+          <input type="hidden" id="routine-editor-id">
+          <div class="form-group">
+            <label for="routine-name-input">Routine Name</label>
+            <input type="text" id="routine-name-input" placeholder="e.g. Chest & Triceps Day" required>
+          </div>
+
+          <div class="builder-ingredients-section">
+            <div class="ingredients-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+              <h3 style="font-size: 0.95rem;">Exercises in Routine</h3>
+              <button type="button" id="routine-add-exercise-btn" class="btn btn-xs btn-primary">+ Add Exercise</button>
+            </div>
+            <ul id="routine-exercises-list" class="food-list">
+              <!-- Dynamically populated exercises with targetSets -->
+            </ul>
+          </div>
+
+          <div class="modal-actions">
+            <button type="button" id="cancel-routine-editor-btn" class="btn btn-outline btn-full">Cancel</button>
+            <button type="submit" class="btn btn-primary btn-full">Save Routine</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- MODAL: Exercise Picker -->
+    <div id="exercise-picker-modal" class="modal-overlay hidden" style="z-index: 130;">
+      <div class="modal-card card" style="max-height: 85vh; display: flex; flex-direction: column;">
+        <div class="modal-header">
+          <h2>Select Exercise</h2>
+          <button id="close-exercise-picker-btn" class="btn btn-icon btn-ghost">&times;</button>
+        </div>
+
+        <div class="form-grid" style="gap: 8px; margin-bottom: 8px;">
+          <input type="text" id="exercise-search-input" placeholder="Search exercises (e.g. Bench Press)..." autocomplete="off">
+          <div class="form-row split-2">
+            <select id="exercise-muscle-filter" class="full-select">
+              <option value="">All Muscles</option>
+            </select>
+            <select id="exercise-category-filter" class="full-select">
+              <option value="">All Categories</option>
+              <option value="strength">Strength</option>
+              <option value="stretching">Stretching</option>
+              <option value="cardio">Cardio</option>
+              <option value="plyometrics">Plyometrics</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="exercise-picker-list" class="api-results-list" style="flex: 1; max-height: 380px;">
+          <!-- Dynamically populated exercises -->
+        </div>
+
+        <button type="button" id="open-custom-exercise-modal-btn" class="btn btn-secondary btn-full" style="margin-top: 10px;">
+          + Create Custom Exercise
+        </button>
+      </div>
+    </div>
+
+    <!-- MODAL: Exercise Detail / Animation Preview -->
+    <div id="exercise-detail-modal" class="modal-overlay hidden" style="z-index: 140;">
+      <div class="modal-card card">
+        <div class="modal-header">
+          <h2 id="exercise-detail-title">Exercise Preview</h2>
+          <button id="close-exercise-detail-btn" class="btn btn-icon btn-ghost">&times;</button>
+        </div>
+        <div id="exercise-animation-container" class="animation-preview-box">
+          <img id="exercise-animation-img" src="" alt="Exercise animation frame" class="animation-img">
+        </div>
+        <div id="exercise-detail-body" class="form-grid" style="margin-top: 12px;">
+          <!-- Dynamically populated muscle/equipment & instructions -->
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: Custom Exercise Creator -->
+    <div id="custom-exercise-modal" class="modal-overlay hidden" style="z-index: 140;">
+      <div class="modal-card card">
+        <div class="modal-header">
+          <h2>Create Custom Exercise</h2>
+          <button id="close-custom-exercise-btn" class="btn btn-icon btn-ghost">&times;</button>
+        </div>
+        <form id="custom-exercise-form" class="form-grid">
+          <div class="form-group">
+            <label for="custom-ex-name">Exercise Name</label>
+            <input type="text" id="custom-ex-name" placeholder="e.g. Incline Cable Fly" required>
+          </div>
+
+          <div class="form-row split-2">
+            <div class="form-group">
+              <label for="custom-ex-muscle">Target Muscle</label>
+              <select id="custom-ex-muscle" required>
+                <option value="Chest">Chest</option>
+                <option value="Back">Back</option>
+                <option value="Shoulders">Shoulders</option>
+                <option value="Biceps">Biceps</option>
+                <option value="Triceps">Triceps</option>
+                <option value="Quadriceps">Quadriceps</option>
+                <option value="Hamstrings">Hamstrings</option>
+                <option value="Calves">Calves</option>
+                <option value="Abs / Core">Abs / Core</option>
+                <option value="Glutes">Glutes</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="custom-ex-category">Category</label>
+              <select id="custom-ex-category" required>
+                <option value="strength">Strength</option>
+                <option value="stretching">Stretching</option>
+                <option value="cardio">Cardio</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="custom-ex-start-img">Start Frame Photo (Optional)</label>
+            <input type="file" id="custom-ex-start-img" accept="image/*">
+          </div>
+
+          <div class="form-group">
+            <label for="custom-ex-peak-img">Peak Frame Photo (Optional)</label>
+            <input type="file" id="custom-ex-peak-img" accept="image/*">
+          </div>
+
+          <div class="modal-actions">
+            <button type="button" id="cancel-custom-exercise-btn" class="btn btn-outline btn-full">Cancel</button>
+            <button type="submit" class="btn btn-primary btn-full">Save Exercise</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Notification Toast -->
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
