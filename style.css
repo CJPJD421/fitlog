@@ -638,44 +638,203 @@ body {
   gap: 10px;
 }
 
-/* Bottom Navigation Bar */
-.bottom-nav {
-  position: fixed;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 100%;
-  max-width: 500px;
-  background: rgba(18, 18, 21, 0.92);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border-top: 1px solid var(--card-border);
+/* GTA 6 Style Home Dashboard */
+.gta-user-card {
   display: flex;
-  justify-content: space-around;
-  padding: 6px 4px calc(6px + var(--safe-bottom)) 4px;
-  z-index: 50;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  padding: 14px 18px;
+  border-radius: 20px;
+  margin-bottom: 12px;
 }
 
-.nav-tab {
-  background: transparent;
-  border: none;
-  color: var(--text-muted);
+.gta-user-info {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  font-size: 0.72rem;
-  font-weight: 600;
-  cursor: pointer;
-  padding: 6px 4px;
-  border-radius: 12px;
-  transition: color 0.2s ease, transform 0.1s ease;
-  min-width: 60px;
-  flex: 1;
 }
 
-.nav-tab.active {
+.gta-user-name {
+  font-size: 1.25rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text-main);
+}
+
+.gta-user-status {
+  font-size: 0.82rem;
+  font-weight: 700;
   color: var(--primary);
+}
+
+.gta-user-avatar {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: #27272a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  border: 1px solid var(--card-border);
+}
+
+.gta-section-label {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  margin: 12px 4px 8px 4px;
+}
+
+.gta-card-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gta-card {
+  background: #121215;
+  border: 1px solid var(--card-border);
+  border-radius: 20px;
+  padding: 16px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.gta-card:active {
+  transform: scale(0.98);
+  border-color: #3f3f46;
+}
+
+.gta-card-left {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.gta-card-title {
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.red-accent { color: #f43f5e; }
+.cyan-accent { color: #06b6d4; }
+.purple-accent { color: #a855f7; }
+
+.gta-card-sub {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.gta-card-meta {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+/* SVG Circular Rings */
+.ring-container {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ring-bg {
+  fill: none;
+  stroke: #27272a;
+  stroke-width: 4;
+}
+
+.ring-fg {
+  fill: none;
+  stroke-width: 4;
+  stroke-linecap: round;
+  transform: rotate(-90deg);
+  transform-origin: 50% 50%;
+  transition: stroke-dashoffset 0.5s ease;
+}
+
+.red-ring { stroke: #f43f5e; }
+.cyan-ring { stroke: #06b6d4; }
+.purple-ring { stroke: #a855f7; }
+
+.ring-icon {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Compact Workout Window Bar Card */
+.gta-card-window {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 4px;
+  padding: 12px 18px;
+  background: #141418;
+  cursor: default;
+}
+
+.gta-window-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.gta-window-title {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--primary);
+}
+
+.gta-window-icon {
+  color: var(--primary);
+}
+
+.gta-window-sub {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+/* Settings FAB Floating Button */
+.gta-settings-fab {
+  position: fixed;
+  bottom: calc(20px + var(--safe-bottom));
+  right: 20px;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: #18181b;
+  border: 1px solid var(--card-border);
+  color: var(--text-main);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+  z-index: 60;
+  transition: transform 0.15s ease, background-color 0.2s ease;
+}
+
+.gta-settings-fab:active {
+  transform: scale(0.92);
+  background: #27272a;
 }
 
 .nav-tab:active {

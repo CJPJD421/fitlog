@@ -10,6 +10,15 @@ const STORAGE_KEY = 'fitlog_data_v1';
 
 // Default App State Structure
 const defaultData = {
+  user: {
+    name: 'Jason'
+  },
+  schedule: {
+    preset: '5on2off',
+    daysOn: 5,
+    daysOff: 2,
+    startDate: getTodayDateStr()
+  },
   targets: {
     calories: 2000,
     protein: 150,
@@ -141,6 +150,8 @@ function loadData() {
     if (raw) {
       const parsed = JSON.parse(raw);
       appData = {
+        user: { ...defaultData.user, ...(parsed.user || {}) },
+        schedule: { ...defaultData.schedule, ...(parsed.schedule || {}) },
         targets: { ...defaultData.targets, ...parsed.targets },
         settings: { ...defaultData.settings, ...parsed.settings },
         initializedDates: parsed.initializedDates || {},
@@ -259,41 +270,58 @@ function onDateChanged() {
   renderAll();
 }
 
-// --- Tab Navigation ---
+// --- Tab Navigation & Home Dashboard ---
 function setupTabNavigation() {
-  const tabButtons = document.querySelectorAll('.nav-tab');
-  const headerTitle = document.getElementById('header-title');
+  const homeBackBtn = document.getElementById('home-back-btn');
 
-  tabButtons.forEach(btn => {
-    btn.addEventListener('click', () => {
-      const targetTabId = btn.dataset.tab;
-
-      // Update active nav button
-      tabButtons.forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-
-      // Update tab content view
-      document.querySelectorAll('.tab-content').forEach(tab => {
-        tab.classList.remove('active');
-      });
-      const targetContent = document.getElementById(targetTabId);
-      if (targetContent) {
-        targetContent.classList.add('active');
-      }
-
-      // Update Header Title
-      if (targetTabId === 'nutrition-tab') headerTitle.textContent = 'Nutrition';
-      else if (targetTabId === 'workouts-tab') headerTitle.textContent = 'Workouts';
-      else if (targetTabId === 'calendar-tab') headerTitle.textContent = 'Calendar';
-      else if (targetTabId === 'settings-tab') headerTitle.textContent = 'Settings';
-
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+  // Home Back Button listener
+  if (homeBackBtn) {
+    homeBackBtn.addEventListener('click', () => {
+      switchTab('home-tab');
     });
+  }
+
+  // Home Dashboard Card Click Handlers
+  document.getElementById('card-nav-workouts')?.addEventListener('click', () => switchTab('workouts-tab'));
+  document.getElementById('card-nav-nutrition')?.addEventListener('click', () => switchTab('nutrition-tab'));
+  document.getElementById('card-nav-calendar')?.addEventListener('click', () => switchTab('calendar-tab'));
+  document.getElementById('home-settings-btn')?.addEventListener('click', () => switchTab('settings-tab'));
+}
+
+function switchTab(targetTabId) {
+  const headerTitle = document.getElementById('header-title');
+  const homeBackBtn = document.getElementById('home-back-btn');
+  const fabBtn = document.getElementById('home-settings-btn');
+
+  document.querySelectorAll('.tab-content').forEach(tab => {
+    tab.classList.remove('active');
   });
+
+  const targetContent = document.getElementById(targetTabId);
+  if (targetContent) {
+    targetContent.classList.add('active');
+  }
+
+  if (targetTabId === 'home-tab') {
+    if (homeBackBtn) homeBackBtn.classList.add('hidden');
+    if (fabBtn) fabBtn.classList.remove('hidden');
+    if (headerTitle) headerTitle.textContent = 'Home';
+    renderHomeDashboard();
+  } else {
+    if (homeBackBtn) homeBackBtn.classList.remove('hidden');
+    if (fabBtn) fabBtn.classList.add('hidden');
+    if (targetTabId === 'nutrition-tab') headerTitle.textContent = 'Nutrition';
+    else if (targetTabId === 'workouts-tab') headerTitle.textContent = 'Workouts';
+    else if (targetTabId === 'calendar-tab') headerTitle.textContent = 'Calendar';
+    else if (targetTabId === 'settings-tab') headerTitle.textContent = 'Settings';
+  }
+
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 // --- Render Functions ---
 function renderAll() {
+  renderHomeDashboard();
   renderDateDisplay();
   renderDashboard();
   renderMealLists();
@@ -305,6 +333,141 @@ function renderAll() {
   renderRoutinesList();
   renderWorkoutCalendar();
   renderRecentWorkoutsList();
+}
+
+function renderHomeDashboard() {
+  const user = appData.user || { name: 'Jason' };
+  const schedule = appData.schedule || { preset: '5on2off', daysOn: 5, daysOff: 2, startDate: getTodayDateStr() };
+
+  // Set user name
+  const nameEl = document.getElementById('home-user-name');
+  if (nameEl) nameEl.textContent = user.name || 'Jason';
+
+  // Calculate Schedule Position
+  const startDateStr = schedule.startDate || getTodayDateStr();
+  const startMs = new Date(startDateStr + 'T00:00:00').getTime();
+  const todayMs = new Date(currentDateStr + 'T00:00:00').getTime();
+  const diffDays = Math.floor((todayMs - startMs) / 86400000);
+
+  const daysOn = Number(schedule.daysOn) || 5;
+  const daysOff = Number(schedule.daysOff) || 2;
+  const cycleLength = daysOn + daysOff;
+
+  const cycleDayIndex = ((diffDays % cycleLength) + cycleLength) % cycleLength;
+  const isWorkoutDay = cycleDayIndex < daysOn;
+  const dayNumInPhase = isWorkoutDay ? cycleDayIndex + 1 : cycleDayIndex - daysOn + 1;
+
+  // Workouts in current cycle
+  const cycleIndex = Math.floor(diffDays / cycleLength);
+  const cycleStartMs = startMs + (cycleIndex * cycleLength * 86400000);
+  const cycleEndMs = cycleStartMs + (cycleLength * 86400000);
+
+  const workoutsInCycle = (appData.workoutHistory || []).filter(w => {
+    return w.timestamp >= cycleStartMs && w.timestamp < cycleEndMs;
+  });
+
+  const completedCount = workoutsInCycle.length;
+  const workoutLoggedToday = (appData.workoutHistory || []).some(w => w.date === currentDateStr);
+
+  const statusEl = document.getElementById('home-user-status');
+  if (statusEl) {
+    if (isWorkoutDay) {
+      if (workoutLoggedToday) {
+        statusEl.textContent = 'On Schedule • Workout Completed';
+        statusEl.style.color = 'var(--primary)';
+      } else {
+        statusEl.textContent = `Workout Due • Day ${dayNumInPhase} of ${daysOn}`;
+        statusEl.style.color = '#f59e0b';
+      }
+    } else {
+      statusEl.textContent = `Rest Day • Day ${dayNumInPhase} of ${daysOff}`;
+      statusEl.style.color = '#3b82f6';
+    }
+  }
+
+  // Workouts Card Subtitle & Ring
+  const workoutsSubEl = document.getElementById('home-workouts-sub');
+  if (workoutsSubEl) workoutsSubEl.textContent = `${completedCount}/${daysOn} Completed`;
+
+  const workoutsPct = Math.min(100, Math.round((completedCount / daysOn) * 100));
+  setRingProgress('ring-workouts', workoutsPct);
+
+  // Nutrition Card Subtitle & Ring
+  const logs = appData.logs[currentDateStr] || [];
+  let totalCal = 0;
+  logs.forEach(item => { totalCal += Number(item.calories) || 0; });
+
+  const targetCal = appData.targets.calories || 2000;
+  const nutSubEl = document.getElementById('home-nutrition-sub');
+  if (nutSubEl) nutSubEl.textContent = `${Math.round(totalCal).toLocaleString()} / ${targetCal.toLocaleString()} kcal`;
+
+  const nutPct = Math.min(100, Math.round((totalCal / targetCal) * 100));
+  setRingProgress('ring-nutrition', nutPct);
+
+  // Workout Window Compact Bar
+  const windowSubEl = document.getElementById('home-cycle-text');
+  if (windowSubEl) {
+    if (isWorkoutDay) {
+      windowSubEl.textContent = `Day ${dayNumInPhase} of ${daysOn} • Workout Day`;
+    } else {
+      windowSubEl.textContent = `Rest Day ${dayNumInPhase} of ${daysOff} • Recovery`;
+    }
+  }
+
+  const cyclePct = Math.min(100, Math.round(((cycleDayIndex + 1) / cycleLength) * 100));
+  const windowBarEl = document.getElementById('home-cycle-bar');
+  if (windowBarEl) windowBarEl.style.width = `${cyclePct}%`;
+
+  // Calendar Card Subtitle & Ring
+  const adherencePct = calculate30DayAdherence();
+  const streak = calculateCurrentStreak();
+
+  const calSubEl = document.getElementById('home-calendar-sub');
+  if (calSubEl) calSubEl.textContent = `${adherencePct}% Adherence • ${streak} Day Streak`;
+
+  setRingProgress('ring-calendar', adherencePct);
+}
+
+function setRingProgress(ringId, pct) {
+  const ring = document.getElementById(ringId);
+  if (!ring) return;
+  const circumference = 138.23; // 2 * pi * 22
+  const offset = circumference * (1 - Math.max(0, Math.min(100, pct)) / 100);
+  ring.style.strokeDashoffset = offset;
+}
+
+function calculate30DayAdherence() {
+  const today = new Date();
+  let daysWithLogs = 0;
+  for (let i = 0; i < 30; i++) {
+    const d = new Date(today);
+    d.setDate(d.getDate() - i);
+    const dStr = formatDateToStr(d);
+    const hasWorkout = (appData.workoutHistory || []).some(w => w.date === dStr);
+    const hasNutrition = (appData.logs[dStr] || []).length > 0;
+    if (hasWorkout || hasNutrition) daysWithLogs++;
+  }
+  return Math.round((daysWithLogs / 30) * 100);
+}
+
+function calculateCurrentStreak() {
+  const today = new Date();
+  let streak = 0;
+  for (let i = 0; i < 365; i++) {
+    const d = new Date(today);
+    d.setDate(d.getDate() - i);
+    const dStr = formatDateToStr(d);
+    const hasWorkout = (appData.workoutHistory || []).some(w => w.date === dStr);
+    const hasNutrition = (appData.logs[dStr] || []).length > 0;
+    if (hasWorkout || hasNutrition) {
+      streak++;
+    } else if (i === 0) {
+      continue;
+    } else {
+      break;
+    }
+  }
+  return streak;
 }
 
 function renderDateDisplay() {
@@ -534,6 +697,31 @@ function renderSettingsInputs() {
   // Preferences
   document.getElementById('country-select').value = appData.settings.country || 'United States';
   document.getElementById('usda-api-key').value = appData.settings.usdaApiKey || '';
+
+  // Profile & Schedule
+  const user = appData.user || { name: 'Jason' };
+  const schedule = appData.schedule || { preset: '5on2off', daysOn: 5, daysOff: 2, startDate: getTodayDateStr() };
+
+  const nameInput = document.getElementById('user-name-input');
+  if (nameInput) nameInput.value = user.name || 'Jason';
+
+  const presetSelect = document.getElementById('schedule-preset-select');
+  if (presetSelect) presetSelect.value = schedule.preset || '5on2off';
+
+  const customInputs = document.getElementById('schedule-custom-inputs');
+  if (customInputs) {
+    if (schedule.preset === 'custom') customInputs.classList.remove('hidden');
+    else customInputs.classList.add('hidden');
+  }
+
+  const daysOnInput = document.getElementById('schedule-days-on');
+  if (daysOnInput) daysOnInput.value = schedule.daysOn || 5;
+
+  const daysOffInput = document.getElementById('schedule-days-off');
+  if (daysOffInput) daysOffInput.value = schedule.daysOff || 2;
+
+  const startDateInput = document.getElementById('schedule-start-date');
+  if (startDateInput) startDateInput.value = schedule.startDate || getTodayDateStr();
 }
 
 // --- CRUD Actions ---
@@ -702,6 +890,59 @@ function setupFormsAndCalculators() {
     saveData();
     showToast('USDA API Key updated');
   });
+
+  // Schedule & Profile Settings
+  setupScheduleSettings();
+}
+
+function setupScheduleSettings() {
+  const scheduleForm = document.getElementById('schedule-form');
+  const presetSelect = document.getElementById('schedule-preset-select');
+  const customInputs = document.getElementById('schedule-custom-inputs');
+  const daysOnInput = document.getElementById('schedule-days-on');
+  const daysOffInput = document.getElementById('schedule-days-off');
+
+  if (presetSelect) {
+    presetSelect.addEventListener('change', (e) => {
+      const val = e.target.value;
+      if (val === 'custom') {
+        if (customInputs) customInputs.classList.remove('hidden');
+      } else {
+        if (customInputs) customInputs.classList.add('hidden');
+        if (val === '5on2off') { daysOnInput.value = 5; daysOffInput.value = 2; }
+        else if (val === '3on1off') { daysOnInput.value = 3; daysOffInput.value = 1; }
+        else if (val === '4on3off') { daysOnInput.value = 4; daysOffInput.value = 3; }
+      }
+    });
+  }
+
+  if (scheduleForm) {
+    scheduleForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const userName = document.getElementById('user-name-input').value.trim() || 'Jason';
+      const preset = presetSelect.value;
+      let daysOn = parseInt(daysOnInput.value, 10) || 5;
+      let daysOff = parseInt(daysOffInput.value, 10) || 2;
+
+      if (preset === '5on2off') { daysOn = 5; daysOff = 2; }
+      else if (preset === '3on1off') { daysOn = 3; daysOff = 1; }
+      else if (preset === '4on3off') { daysOn = 4; daysOff = 3; }
+
+      const startDate = document.getElementById('schedule-start-date').value || getTodayDateStr();
+
+      appData.user = { name: userName };
+      appData.schedule = {
+        preset,
+        daysOn,
+        daysOff,
+        startDate
+      };
+
+      saveData();
+      renderAll();
+      showToast('Profile & Schedule settings saved!');
+    });
+  }
 }
 
 // --- Backup Export & Import ---
@@ -743,11 +984,17 @@ function setupBackupHandlers() {
         }
 
         appData = {
+          user: { ...defaultData.user, ...(imported.user || {}) },
+          schedule: { ...defaultData.schedule, ...(imported.schedule || {}) },
           targets: { ...defaultData.targets, ...imported.targets },
           settings: { ...defaultData.settings, ...imported.settings },
           initializedDates: imported.initializedDates || {},
           repeats: imported.repeats || [],
           customMeals: imported.customMeals || [],
+          customExercises: imported.customExercises || [],
+          routines: imported.routines || [],
+          workoutHistory: imported.workoutHistory || [],
+          exerciseStats: imported.exerciseStats || {},
           logs: imported.logs || {}
         };
 
@@ -2543,8 +2790,7 @@ function finishActiveWorkout() {
   renderAll();
 
   // Switch to Calendar tab
-  const calendarNavBtn = document.querySelector('.nav-tab[data-tab="calendar-tab"]');
-  if (calendarNavBtn) calendarNavBtn.click();
+  switchTab('calendar-tab');
   selectedCalendarDateStr = sessionEntry.date;
   renderWorkoutCalendar();
   showDayLog(sessionEntry.date);
