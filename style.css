@@ -652,7 +652,7 @@ body {
   border-top: 1px solid var(--card-border);
   display: flex;
   justify-content: space-around;
-  padding: 8px 12px calc(8px + var(--safe-bottom)) 12px;
+  padding: 6px 4px calc(6px + var(--safe-bottom)) 4px;
   z-index: 50;
 }
 
@@ -663,14 +663,15 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  font-size: 0.75rem;
+  gap: 3px;
+  font-size: 0.72rem;
   font-weight: 600;
   cursor: pointer;
-  padding: 6px 12px;
+  padding: 6px 4px;
   border-radius: 12px;
   transition: color 0.2s ease, transform 0.1s ease;
-  min-width: 70px;
+  min-width: 60px;
+  flex: 1;
 }
 
 .nav-tab.active {
@@ -1078,10 +1079,14 @@ body {
   transform: scale(0.95);
 }
 
+.calendar-day.has-data {
+  background: rgba(255, 255, 255, 0.04);
+}
+
 .calendar-day.workout-day {
-  background: rgba(16, 185, 129, 0.15);
-  border-color: var(--primary);
-  color: var(--primary);
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.4);
+  color: var(--text-main);
   font-weight: 700;
 }
 
@@ -1090,12 +1095,33 @@ body {
   box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.4);
 }
 
-.calendar-dot {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: var(--primary);
+.calendar-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
   margin-top: 2px;
+}
+
+.calendar-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+
+.calendar-dot.workout-dot {
+  background: var(--primary);
+}
+
+.calendar-dot.nutrition-dot {
+  background: #3b82f6;
+}
+
+#selected-day-log {
+  max-height: 100dvh;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 /* Active Workout View */

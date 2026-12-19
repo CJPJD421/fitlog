@@ -284,6 +284,7 @@ function setupTabNavigation() {
       // Update Header Title
       if (targetTabId === 'nutrition-tab') headerTitle.textContent = 'Nutrition';
       else if (targetTabId === 'workouts-tab') headerTitle.textContent = 'Workouts';
+      else if (targetTabId === 'calendar-tab') headerTitle.textContent = 'Calendar';
       else if (targetTabId === 'settings-tab') headerTitle.textContent = 'Settings';
 
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2541,9 +2542,12 @@ function finishActiveWorkout() {
 
   renderAll();
 
-  // Switch to History subtab
-  const historyTabBtn = document.querySelector('.seg-tab[data-workout-subtab="history-subtab"]');
-  if (historyTabBtn) historyTabBtn.click();
+  // Switch to Calendar tab
+  const calendarNavBtn = document.querySelector('.nav-tab[data-tab="calendar-tab"]');
+  if (calendarNavBtn) calendarNavBtn.click();
+  selectedCalendarDateStr = sessionEntry.date;
+  renderWorkoutCalendar();
+  showDayLog(sessionEntry.date);
 
   showToast('Workout saved! Excellent work! 💪');
 }
@@ -2648,9 +2652,18 @@ function renderWorkoutCalendar() {
     if (selectedCalendarDateStr === dateKey) dayCell.classList.add('selected');
 
     const hasWorkouts = workoutMap[dateKey] && workoutMap[dateKey].length > 0;
-    if (hasWorkouts) {
-      dayCell.classList.add('workout-day');
-      dayCell.innerHTML = `<span>${day}</span><div class="calendar-dot"></div>`;
+    const hasNutrition = appData.logs[dateKey] && appData.logs[dateKey].length > 0;
+
+    if (hasWorkouts || hasNutrition) {
+      dayCell.classList.add('has-data');
+      if (hasWorkouts) dayCell.classList.add('workout-day');
+
+      let dotsHtml = '<div class="calendar-dots">';
+      if (hasWorkouts) dotsHtml += '<div class="calendar-dot workout-dot" title="Workout logged"></div>';
+      if (hasNutrition) dotsHtml += '<div class="calendar-dot nutrition-dot" title="Nutrition logged"></div>';
+      dotsHtml += '</div>';
+
+      dayCell.innerHTML = `<span>${day}</span>${dotsHtml}`;
     } else {
       dayCell.textContent = day;
     }
@@ -2658,74 +2671,141 @@ function renderWorkoutCalendar() {
     dayCell.addEventListener('click', () => {
       selectedCalendarDateStr = dateKey;
       renderWorkoutCalendar();
-      if (hasWorkouts) {
-        showDayLog(dateKey, workoutMap[dateKey]);
-      } else {
-        document.getElementById('selected-day-log').classList.add('hidden');
-      }
+      showDayLog(dateKey);
     });
 
     grid.appendChild(dayCell);
   }
 }
 
-function showDayLog(dateKey, sessions) {
+function showDayLog(dateKey) {
   const container = document.getElementById('selected-day-log');
   const titleEl = document.getElementById('selected-log-date-title');
   const contentEl = document.getElementById('selected-log-content');
   if (!container || !contentEl) return;
 
-  titleEl.textContent = `Workouts on ${dateKey}`;
+  const friendlyDate = getFriendlyDateLabel(dateKey);
+  titleEl.textContent = `Details for ${friendlyDate} (${dateKey})`;
   contentEl.innerHTML = '';
 
-  sessions.forEach(sess => {
-    const sessCard = document.createElement('div');
-    sessCard.className = 'card';
-    sessCard.style.background = '#09090b';
-    sessCard.style.padding = '12px';
-    sessCard.style.marginBottom = '10px';
+  // 1. NUTRITION SUMMARY
+  const dayLogs = appData.logs[dateKey] || [];
+  const nutSection = document.createElement('div');
+  nutSection.className = 'day-log-section';
+  nutSection.style.marginBottom = '16px';
 
-    sessCard.innerHTML = `
-      <div class="meal-header" style="margin-bottom: 8px;">
-        <div>
-          <h4 style="font-size: 1rem;">${escapeHtml(sess.routineName)}</h4>
-          <span class="section-desc">Duration: ${sess.durationStr} | Vol: ${sess.totalVolume} lbs</span>
+  let nutHtml = `<h4 style="font-size: 0.95rem; font-weight: 700; margin-bottom: 8px; color: var(--primary); display: flex; align-items: center; gap: 6px;">
+    🥗 Nutrition Summary
+  </h4>`;
+
+  if (dayLogs.length > 0) {
+    let totalCal = 0, totalP = 0, totalC = 0, totalF = 0;
+    dayLogs.forEach(item => {
+      totalCal += Number(item.calories) || 0;
+      totalP += Number(item.protein) || 0;
+      totalC += Number(item.carbs) || 0;
+      totalF += Number(item.fat) || 0;
+    });
+
+    nutHtml += `
+      <div class="card" style="background: #09090b; padding: 12px; margin-bottom: 8px;">
+        <div style="font-size: 0.9rem; font-weight: 700; margin-bottom: 6px;">
+          ${Math.round(totalCal)} / ${appData.targets.calories} kcal
         </div>
-        <button class="delete-btn delete-sess-btn" data-id="${sess.id}">
-          <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none">
-            <polyline points="3 6 5 6 21 6"></polyline>
-            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-          </svg>
-        </button>
+        <div style="font-size: 0.78rem; color: var(--text-muted); display: flex; gap: 12px; flex-wrap: wrap;">
+          <span>Protein: <strong style="color: var(--macro-protein);">${Math.round(totalP)}g</strong> / ${appData.targets.protein}g</span>
+          <span>Carbs: <strong style="color: var(--macro-carbs);">${Math.round(totalC)}g</strong> / ${appData.targets.carbs}g</span>
+          <span>Fat: <strong style="color: var(--macro-fat);">${Math.round(totalF)}g</strong> / ${appData.targets.fat}g</span>
+        </div>
       </div>
-
       <div class="food-list">
-        ${(sess.exercises || []).map(ex => `
-          <div style="font-size: 0.85rem; padding: 4px 0; border-bottom: 1px dashed var(--card-border);">
-            <strong style="color: var(--primary);">${escapeHtml(ex.name)}:</strong>
-            <span style="color: var(--text-muted); margin-left: 6px;">
-              ${ex.sets.map(s => `${s.weight}lbs x ${s.reps}`).join(', ')}
-            </span>
+        ${dayLogs.map(item => `
+          <div class="food-item" style="padding: 8px 10px; font-size: 0.82rem;">
+            <div class="food-details">
+              <span class="food-main">${escapeHtml(item.name)} <span class="badge" style="font-size: 0.7rem; padding: 1px 5px;">${item.mealSlot || 'Food'}</span></span>
+              <span class="food-sub">P: ${item.protein}g • C: ${item.carbs}g • F: ${item.fat}g ${item.grams ? `• ${item.grams}g` : ''}</span>
+            </div>
+            <span class="food-cal">${Math.round(item.calories)} kcal</span>
           </div>
         `).join('')}
       </div>
     `;
+  } else {
+    nutHtml += `<p class="section-desc" style="font-style: italic; margin: 4px 0;">No nutrition logged for this date.</p>`;
+  }
+  nutSection.innerHTML = nutHtml;
+  contentEl.appendChild(nutSection);
 
-    sessCard.querySelector('.delete-sess-btn').addEventListener('click', () => {
-      deleteWorkoutSession(sess.id);
+  // 2. WORKOUT SUMMARY
+  const workoutSessions = (appData.workoutHistory || []).filter(w => w.date === dateKey);
+  const workoutSection = document.createElement('div');
+  workoutSection.className = 'day-log-section';
+
+  let workoutHtml = `<h4 style="font-size: 0.95rem; font-weight: 700; margin-bottom: 8px; color: var(--primary); display: flex; align-items: center; gap: 6px;">
+    🏋️ Workout Summary
+  </h4>`;
+
+  if (workoutSessions.length > 0) {
+    workoutSection.innerHTML = workoutHtml;
+    workoutSessions.forEach(sess => {
+      const sessCard = document.createElement('div');
+      sessCard.className = 'card';
+      sessCard.style.background = '#09090b';
+      sessCard.style.padding = '12px';
+      sessCard.style.marginBottom = '10px';
+
+      sessCard.innerHTML = `
+        <div class="meal-header" style="margin-bottom: 8px;">
+          <div>
+            <h5 style="font-size: 0.95rem; font-weight: 700;">${escapeHtml(sess.routineName)}</h5>
+            <span class="section-desc">Duration: ${sess.durationStr} | Vol: ${sess.totalVolume} lbs</span>
+          </div>
+          <button class="delete-btn delete-sess-btn" data-id="${sess.id}" title="Delete session">
+            <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none">
+              <polyline points="3 6 5 6 21 6"></polyline>
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+            </svg>
+          </button>
+        </div>
+
+        <div class="food-list">
+          ${(sess.exercises || []).map(ex => `
+            <div style="font-size: 0.82rem; padding: 4px 0; border-bottom: 1px dashed var(--card-border);">
+              <strong style="color: var(--primary);">${escapeHtml(ex.name)}:</strong>
+              <span style="color: var(--text-muted); margin-left: 6px;">
+                ${ex.sets.map(s => `${s.weight}lbs x ${s.reps}`).join(', ')}
+              </span>
+            </div>
+          `).join('')}
+        </div>
+      `;
+
+      sessCard.querySelector('.delete-sess-btn').addEventListener('click', () => {
+        deleteWorkoutSession(sess.id);
+      });
+
+      workoutSection.appendChild(sessCard);
     });
+  } else {
+    workoutHtml += `<p class="section-desc" style="font-style: italic; margin: 4px 0;">No workouts logged for this date.</p>`;
+    workoutSection.innerHTML = workoutHtml;
+  }
 
-    contentEl.appendChild(sessCard);
-  });
-
+  contentEl.appendChild(workoutSection);
   container.classList.remove('hidden');
 }
 
 function deleteWorkoutSession(id) {
+  const sess = (appData.workoutHistory || []).find(w => w.id === id);
+  const dateKey = sess ? sess.date : selectedCalendarDateStr;
   appData.workoutHistory = (appData.workoutHistory || []).filter(w => w.id !== id);
   saveData();
   renderAll();
-  document.getElementById('selected-day-log').classList.add('hidden');
+  if (dateKey) {
+    showDayLog(dateKey);
+  } else {
+    document.getElementById('selected-day-log').classList.add('hidden');
+  }
   showToast('Workout session deleted');
 }
 
