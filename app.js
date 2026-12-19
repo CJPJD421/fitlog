@@ -1279,41 +1279,22 @@ async function performOFFSearch(query) {
   const userCountry = (appData.settings.country || 'United States').toLowerCase();
   const countrySlug = userCountry.replace(/\s+/g, '-');
 
-  // CGI v1 full-text search endpoint with explicit json output and User-Agent identification
-  const url = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(query)}&search_simple=1&action=process&json=1&page_size=25&user_agent=FitLogPWA/1.0`;
+  // Use country regional subdomain (us.openfoodfacts.org / ca.openfoodfacts.org) for higher availability
+  const subDomain = userCountry.includes('canada') ? 'ca' : 'us';
+  const url = `https://${subDomain}.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(query)}&search_simple=1&action=process&json=1&page_size=25&user_agent=FitLogPWA/1.0`;
 
   let res;
   try {
     res = await fetch(url);
   } catch (netErr) {
-    console.warn('OFF network fetch failed:', netErr);
-    searchStatusMsg.innerHTML = `
-      <span>Open Food Facts connection failed or offline.</span>
-      <button type="button" id="fallback-usda-btn" class="btn btn-xs btn-primary" style="margin-top: 6px; display: block;">
-        Search USDA Whole Foods Instead
-      </button>
-    `;
-    document.getElementById('fallback-usda-btn')?.addEventListener('click', () => {
-      const usdaRadio = document.querySelector('input[name="search-source"][value="usda"]');
-      if (usdaRadio) usdaRadio.checked = true;
-      performUSDASearch(query);
-    });
+    console.warn('OFF network/CORS fetch failed:', netErr);
+    searchStatusMsg.textContent = 'Open Food Facts server error (503 Service Unavailable / CORS block). The public search server is currently rate-limiting requests.';
     return;
   }
 
   if (!res.ok) {
     console.warn(`OFF API HTTP Error: ${res.status} ${res.statusText}`);
-    searchStatusMsg.innerHTML = `
-      <span>Open Food Facts returned status ${res.status} (${res.statusText || 'Error'}).</span>
-      <button type="button" id="fallback-usda-btn" class="btn btn-xs btn-primary" style="margin-top: 6px; display: block;">
-        Search USDA Whole Foods Instead
-      </button>
-    `;
-    document.getElementById('fallback-usda-btn')?.addEventListener('click', () => {
-      const usdaRadio = document.querySelector('input[name="search-source"][value="usda"]');
-      if (usdaRadio) usdaRadio.checked = true;
-      performUSDASearch(query);
-    });
+    searchStatusMsg.textContent = `Open Food Facts server error (${res.status} ${res.statusText || 'Service Unavailable'}).`;
     return;
   }
 
@@ -1322,33 +1303,13 @@ async function performOFFSearch(query) {
     data = await res.json();
   } catch (parseErr) {
     console.warn('OFF JSON parse failed:', parseErr);
-    searchStatusMsg.innerHTML = `
-      <span>Invalid response from Open Food Facts.</span>
-      <button type="button" id="fallback-usda-btn" class="btn btn-xs btn-primary" style="margin-top: 6px; display: block;">
-        Search USDA Whole Foods Instead
-      </button>
-    `;
-    document.getElementById('fallback-usda-btn')?.addEventListener('click', () => {
-      const usdaRadio = document.querySelector('input[name="search-source"][value="usda"]');
-      if (usdaRadio) usdaRadio.checked = true;
-      performUSDASearch(query);
-    });
+    searchStatusMsg.textContent = 'Invalid response received from Open Food Facts.';
     return;
   }
 
   if (!data || !data.products || data.products.length === 0) {
     console.log('OFF returned 0 products for query:', query);
-    searchStatusMsg.innerHTML = `
-      <span>No packaged items found on Open Food Facts for "${escapeHtml(query)}".</span>
-      <button type="button" id="fallback-usda-btn" class="btn btn-xs btn-primary" style="margin-top: 6px; display: block;">
-        Search USDA Whole Foods Instead
-      </button>
-    `;
-    document.getElementById('fallback-usda-btn')?.addEventListener('click', () => {
-      const usdaRadio = document.querySelector('input[name="search-source"][value="usda"]');
-      if (usdaRadio) usdaRadio.checked = true;
-      performUSDASearch(query);
-    });
+    searchStatusMsg.textContent = `No packaged items found on Open Food Facts for "${query}".`;
     return;
   }
 
