@@ -125,6 +125,15 @@ function getFriendlyDateLabel(dateStr) {
   return formatted;
 }
 
+// Helper: Parse rest seconds value (returns positive integer number or null for Off)
+function parseRestSeconds(val) {
+  if (val === null || val === undefined || val === 'off' || val === 0 || val === '0') {
+    return null;
+  }
+  const num = parseInt(val, 10);
+  return isNaN(num) || num <= 0 ? null : num;
+}
+
 // --- Data Persistence ---
 function loadData() {
   try {
@@ -143,6 +152,18 @@ function loadData() {
         exerciseStats: parsed.exerciseStats || {},
         logs: parsed.logs || {}
       };
+      // Migrate / ensure restSeconds for existing routine exercises
+      if (appData.routines) {
+        appData.routines.forEach(rt => {
+          if (rt.exercises) {
+            rt.exercises.forEach(ex => {
+              if (ex.restSeconds === undefined) {
+                ex.restSeconds = 90;
+              }
+            });
+          }
+        });
+      }
     } else {
       saveData();
     }
@@ -1744,6 +1765,9 @@ function setupWorkoutHandlers() {
   // Active Workout Buttons
   document.getElementById('finish-workout-btn').addEventListener('click', finishActiveWorkout);
   document.getElementById('cancel-workout-btn').addEventListener('click', cancelActiveWorkout);
+  document.getElementById('manual-workout-rest-btn')?.addEventListener('click', () => {
+    startRestTimer(90);
+  });
   document.getElementById('active-add-exercise-btn').addEventListener('click', () => {
     openExercisePicker((selectedEx) => {
       if (!activeWorkout) return;
@@ -1751,6 +1775,7 @@ function setupWorkoutHandlers() {
       activeWorkout.exercises.push({
         exerciseId: selectedEx.id,
         name: selectedEx.name,
+        restSeconds: 90,
         sets: [
           { setNum: 1, weight: '', reps: '', completed: false },
           { setNum: 2, weight: '', reps: '', completed: false },
@@ -1805,7 +1830,8 @@ function setupWorkoutHandlers() {
     openExercisePicker((selectedEx) => {
       currentEditingRoutineExercises.push({
         exerciseId: selectedEx.id,
-        targetSets: 3
+        targetSets: 3,
+        restSeconds: 90
       });
       renderRoutineEditorExercisesList();
     });
@@ -1998,7 +2024,11 @@ function openRoutineEditor(routineId = null) {
     if (routine) {
       titleEl.textContent = 'Edit Routine';
       nameInput.value = routine.name;
-      currentEditingRoutineExercises = routine.exercises ? [...routine.exercises] : [];
+      currentEditingRoutineExercises = routine.exercises ? routine.exercises.map(ex => ({
+        exerciseId: ex.exerciseId,
+        targetSets: ex.targetSets || 3,
+        restSeconds: ex.restSeconds !== undefined ? ex.restSeconds : 90
+      })) : [];
     }
   } else {
     titleEl.textContent = 'Create Routine';
@@ -2019,18 +2049,37 @@ function renderRoutineEditorExercisesList() {
     const exObj = getExerciseById(item.exerciseId);
     const li = document.createElement('li');
     li.className = 'food-item';
+
+    const currentRest = parseRestSeconds(item.restSeconds);
+    const stdOptions = [60, 90, 120, 180];
+    const isCustom = currentRest !== null && !stdOptions.includes(currentRest);
+
     li.innerHTML = `
-      <div class="food-details">
+      <div class="food-details" style="flex: 1; min-width: 120px;">
         <span class="food-main">${escapeHtml(exObj.name)}</span>
         <span class="food-sub">${exObj.primary_muscles ? exObj.primary_muscles.join(', ') : 'General'}</span>
       </div>
-      <div style="display: flex; align-items: center; gap: 8px;">
-        <label style="font-size: 0.75rem; color: var(--text-muted);">Target Sets:</label>
-        <input type="number" class="set-input sets-count-input" value="${item.targetSets || 3}" min="1" max="15">
+      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end;">
+        <div style="display: flex; align-items: center; gap: 4px;">
+          <label style="font-size: 0.75rem; color: var(--text-muted);">Sets:</label>
+          <input type="number" class="set-input sets-count-input" value="${item.targetSets || 3}" min="1" max="15" style="width: 44px; text-align: center;">
+        </div>
+        <div style="display: flex; align-items: center; gap: 4px;">
+          <label style="font-size: 0.75rem; color: var(--text-muted);">Rest:</label>
+          <select class="routine-rest-select">
+            <option value="off" ${currentRest === null ? 'selected' : ''}>Off</option>
+            <option value="60" ${currentRest === 60 ? 'selected' : ''}>60s</option>
+            <option value="90" ${currentRest === 90 ? 'selected' : ''}>90s</option>
+            <option value="120" ${currentRest === 120 ? 'selected' : ''}>120s</option>
+            <option value="180" ${currentRest === 180 ? 'selected' : ''}>180s</option>
+            ${isCustom ? `<option value="${currentRest}" selected>${currentRest}s</option>` : ''}
+            <option value="custom">Custom...</option>
+          </select>
+        </div>
         <button type="button" class="delete-btn remove-ex-btn" aria-label="Remove exercise">
           <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none">
             <polyline points="3 6 5 6 21 6"></polyline>
-            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2 2v2"></path>
           </svg>
         </button>
       </div>
@@ -2038,6 +2087,25 @@ function renderRoutineEditorExercisesList() {
 
     li.querySelector('.sets-count-input').addEventListener('input', (e) => {
       item.targetSets = parseInt(e.target.value, 10) || 3;
+    });
+
+    const restSelect = li.querySelector('.routine-rest-select');
+    restSelect.addEventListener('change', (e) => {
+      const val = e.target.value;
+      if (val === 'custom') {
+        const customInput = prompt('Enter rest time in seconds:', item.restSeconds || 90);
+        const parsed = parseInt(customInput, 10);
+        if (!isNaN(parsed) && parsed > 0) {
+          item.restSeconds = parsed;
+        } else if (customInput !== null) {
+          item.restSeconds = null;
+        }
+        renderRoutineEditorExercisesList();
+      } else if (val === 'off') {
+        item.restSeconds = null;
+      } else {
+        item.restSeconds = parseInt(val, 10);
+      }
     });
 
     li.querySelector('.remove-ex-btn').addEventListener('click', () => {
@@ -2197,6 +2265,7 @@ function startWorkout(routineId = null) {
         return {
           exerciseId: item.exerciseId,
           name: exObj.name,
+          restSeconds: item.restSeconds !== undefined ? item.restSeconds : 90,
           sets
         };
       });
@@ -2259,6 +2328,10 @@ function renderActiveWorkout() {
     card.className = 'active-exercise-card';
     const stats = getExerciseStats(exItem.exerciseId);
 
+    const currentRest = parseRestSeconds(exItem.restSeconds);
+    const stdOptions = [60, 90, 120, 180];
+    const isCustom = currentRest !== null && !stdOptions.includes(currentRest);
+
     card.innerHTML = `
       <div class="exercise-card-header">
         <div class="exercise-title-group">
@@ -2267,12 +2340,33 @@ function renderActiveWorkout() {
           </span>
           <span class="exercise-stats-sub">Max: ${stats.maxWeight} lbs | Best: ${stats.bestSet}</span>
         </div>
-        <button class="delete-btn remove-workout-ex-btn" data-idx="${exIdx}">
-          <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none">
-            <polyline points="3 6 5 6 21 6"></polyline>
-            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-          </svg>
-        </button>
+        <div style="display: flex; align-items: center; gap: 6px;">
+          <button type="button" class="btn btn-xs btn-outline manual-rest-btn" data-ex="${exIdx}" title="Start manual rest break">⏱️ Rest</button>
+          <button class="delete-btn remove-workout-ex-btn" data-idx="${exIdx}">
+            <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none">
+              <polyline points="3 6 5 6 21 6"></polyline>
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="exercise-rest-bar" style="display: flex; align-items: center; justify-content: space-between; margin-top: 2px; padding-top: 4px; border-top: 1px dashed var(--card-border);">
+        <div style="display: flex; align-items: center; gap: 6px; font-size: 0.75rem; color: var(--text-muted);">
+          <span>Rest Timer:</span>
+          <select class="active-rest-select" data-ex="${exIdx}">
+            <option value="off" ${currentRest === null ? 'selected' : ''}>Off</option>
+            <option value="60" ${currentRest === 60 ? 'selected' : ''}>60s</option>
+            <option value="90" ${currentRest === 90 ? 'selected' : ''}>90s</option>
+            <option value="120" ${currentRest === 120 ? 'selected' : ''}>120s</option>
+            <option value="180" ${currentRest === 180 ? 'selected' : ''}>180s</option>
+            ${isCustom ? `<option value="${currentRest}" selected>${currentRest}s</option>` : ''}
+            <option value="custom">Custom...</option>
+          </select>
+        </div>
+        <span style="font-size: 0.72rem; color: var(--text-muted);">
+          ${currentRest === null ? 'Auto: Off' : `Auto: ${currentRest}s`}
+        </span>
       </div>
 
       <table class="set-table">
@@ -2316,6 +2410,30 @@ function renderActiveWorkout() {
       openExerciseDetailModal(exItem.exerciseId);
     });
 
+    card.querySelector('.manual-rest-btn').addEventListener('click', () => {
+      const restSec = parseRestSeconds(exItem.restSeconds) || 90;
+      startRestTimer(restSec);
+    });
+
+    const activeRestSelect = card.querySelector('.active-rest-select');
+    activeRestSelect.addEventListener('change', (e) => {
+      const val = e.target.value;
+      if (val === 'custom') {
+        const customInput = prompt('Enter rest time in seconds:', exItem.restSeconds || 90);
+        const parsed = parseInt(customInput, 10);
+        if (!isNaN(parsed) && parsed > 0) {
+          exItem.restSeconds = parsed;
+        } else if (customInput !== null) {
+          exItem.restSeconds = null;
+        }
+      } else if (val === 'off') {
+        exItem.restSeconds = null;
+      } else {
+        exItem.restSeconds = parseInt(val, 10);
+      }
+      renderActiveWorkout();
+    });
+
     card.querySelector('.remove-workout-ex-btn').addEventListener('click', () => {
       activeWorkout.exercises.splice(exIdx, 1);
       renderActiveWorkout();
@@ -2350,7 +2468,10 @@ function renderActiveWorkout() {
         setObj.completed = !setObj.completed;
 
         if (setObj.completed) {
-          startRestTimer(90);
+          const restSec = parseRestSeconds(exItem.restSeconds);
+          if (restSec !== null) {
+            startRestTimer(restSec);
+          }
         }
 
         renderActiveWorkout();

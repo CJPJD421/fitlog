@@ -1158,6 +1158,23 @@ body {
   gap: 10px;
 }
 
+.routine-rest-select,
+.active-rest-select {
+  background: #09090b;
+  color: var(--text-main);
+  border: 1px solid var(--card-border);
+  padding: 4px 6px;
+  font-size: 0.75rem;
+  font-family: inherit;
+  border-radius: 8px;
+  outline: none;
+}
+
+.routine-rest-select:focus,
+.active-rest-select:focus {
+  border-color: var(--primary);
+}
+
 .exercise-card-header {
   display: flex;
   align-items: center;
