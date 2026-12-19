@@ -1277,37 +1277,107 @@ async function performOFFSearch(query) {
   const searchStatusMsg = document.getElementById('search-status-msg');
   const searchResultsList = document.getElementById('search-results-list');
   const userCountry = (appData.settings.country || 'United States').toLowerCase();
+  const countrySlug = userCountry.replace(/\s+/g, '-');
 
-  const url = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(query)}&search_simple=1&action=process&json=1&page_size=20`;
-  const res = await fetch(url);
-  const data = await res.json();
+  // CGI v1 full-text search endpoint with explicit json output and User-Agent identification
+  const url = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(query)}&search_simple=1&action=process&json=1&page_size=25&user_agent=FitLogPWA/1.0`;
 
-  if (!data.products || data.products.length === 0) {
-    searchStatusMsg.textContent = 'No packaged items found matching your query.';
+  let res;
+  try {
+    res = await fetch(url);
+  } catch (netErr) {
+    console.warn('OFF network fetch failed:', netErr);
+    searchStatusMsg.innerHTML = `
+      <span>Open Food Facts connection failed or offline.</span>
+      <button type="button" id="fallback-usda-btn" class="btn btn-xs btn-primary" style="margin-top: 6px; display: block;">
+        Search USDA Whole Foods Instead
+      </button>
+    `;
+    document.getElementById('fallback-usda-btn')?.addEventListener('click', () => {
+      const usdaRadio = document.querySelector('input[name="search-source"][value="usda"]');
+      if (usdaRadio) usdaRadio.checked = true;
+      performUSDASearch(query);
+    });
     return;
   }
 
-  // Filter products by country if country tag exists
+  if (!res.ok) {
+    console.warn(`OFF API HTTP Error: ${res.status} ${res.statusText}`);
+    searchStatusMsg.innerHTML = `
+      <span>Open Food Facts returned status ${res.status} (${res.statusText || 'Error'}).</span>
+      <button type="button" id="fallback-usda-btn" class="btn btn-xs btn-primary" style="margin-top: 6px; display: block;">
+        Search USDA Whole Foods Instead
+      </button>
+    `;
+    document.getElementById('fallback-usda-btn')?.addEventListener('click', () => {
+      const usdaRadio = document.querySelector('input[name="search-source"][value="usda"]');
+      if (usdaRadio) usdaRadio.checked = true;
+      performUSDASearch(query);
+    });
+    return;
+  }
+
+  let data;
+  try {
+    data = await res.json();
+  } catch (parseErr) {
+    console.warn('OFF JSON parse failed:', parseErr);
+    searchStatusMsg.innerHTML = `
+      <span>Invalid response from Open Food Facts.</span>
+      <button type="button" id="fallback-usda-btn" class="btn btn-xs btn-primary" style="margin-top: 6px; display: block;">
+        Search USDA Whole Foods Instead
+      </button>
+    `;
+    document.getElementById('fallback-usda-btn')?.addEventListener('click', () => {
+      const usdaRadio = document.querySelector('input[name="search-source"][value="usda"]');
+      if (usdaRadio) usdaRadio.checked = true;
+      performUSDASearch(query);
+    });
+    return;
+  }
+
+  if (!data || !data.products || data.products.length === 0) {
+    console.log('OFF returned 0 products for query:', query);
+    searchStatusMsg.innerHTML = `
+      <span>No packaged items found on Open Food Facts for "${escapeHtml(query)}".</span>
+      <button type="button" id="fallback-usda-btn" class="btn btn-xs btn-primary" style="margin-top: 6px; display: block;">
+        Search USDA Whole Foods Instead
+      </button>
+    `;
+    document.getElementById('fallback-usda-btn')?.addEventListener('click', () => {
+      const usdaRadio = document.querySelector('input[name="search-source"][value="usda"]');
+      if (usdaRadio) usdaRadio.checked = true;
+      performUSDASearch(query);
+    });
+    return;
+  }
+
+  // Filter products by country tags with flexible country matching
   let products = data.products.filter(p => {
-    if (!p.countries_tags) return true;
+    if (!p.countries_tags || p.countries_tags.length === 0) return true;
     const tagsStr = p.countries_tags.join(' ').toLowerCase();
-    return tagsStr.includes(userCountry) || tagsStr.includes(userCountry.replace(' ', '-'));
+    return tagsStr.includes(userCountry) ||
+           tagsStr.includes(countrySlug) ||
+           (countrySlug === 'united-states' && (tagsStr.includes('us') || tagsStr.includes('usa') || tagsStr.includes('en:us') || tagsStr.includes('en:united-states')));
   });
 
-  if (products.length === 0) products = data.products.slice(0, 15);
-  else products = products.slice(0, 15);
+  if (products.length === 0) {
+    products = data.products.slice(0, 15);
+  } else {
+    products = products.slice(0, 15);
+  }
 
   searchStatusMsg.textContent = `Found ${products.length} packaged results (OFF - ${appData.settings.country}):`;
 
   products.forEach(prod => {
-    const name = prod.product_name || prod.product_name_en || prod.abbreviated_product_name || 'Packaged Product';
+    const name = prod.product_name || prod.product_name_en || prod.abbreviated_product_name || prod.generic_name || prod.brands || 'Packaged Product';
     const brand = prod.brands || 'Open Food Facts';
     const nut = prod.nutriments || {};
 
-    const cal100g = Number(nut['energy-kcal_100g'] || nut['energy-kcal_value'] || (nut['energy-kj_100g'] ? nut['energy-kj_100g'] / 4.184 : 0)) || 0;
-    const protein100g = Number(nut['proteins_100g'] || nut['proteins_value']) || 0;
-    const carbs100g = Number(nut['carbohydrates_100g'] || nut['carbohydrates_value']) || 0;
-    const fat100g = Number(nut['fat_100g'] || nut['fat_value']) || 0;
+    const cal100g = Number(nut['energy-kcal_100g'] || nut['energy-kcal_value'] || nut['energy-kcal'] || (nut['energy-kj_100g'] ? nut['energy-kj_100g'] / 4.184 : 0) || (nut['energy_100g'] ? nut['energy_100g'] / 4.184 : 0)) || 0;
+    const protein100g = Number(nut['proteins_100g'] || nut['proteins_value'] || nut['proteins'] || 0) || 0;
+    const carbs100g = Number(nut['carbohydrates_100g'] || nut['carbohydrates_value'] || nut['carbohydrates'] || 0) || 0;
+    const fat100g = Number(nut['fat_100g'] || nut['fat_value'] || nut['fat'] || 0) || 0;
 
     const itemEl = document.createElement('div');
     itemEl.className = 'api-result-item';
