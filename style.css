@@ -720,6 +720,84 @@ body {
   gap: 10px;
 }
 
+.backup-reminder {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.backup-reminder.stale {
+  background: rgba(245, 158, 11, 0.12);
+  color: #fbbf24;
+}
+
+.reset-data-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--card-border);
+}
+
+.reset-data-reminder {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.reset-data-button,
+.reset-data-confirm-button {
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+
+.reset-data-button:hover,
+.reset-data-confirm-button:not(:disabled):hover {
+  background: rgba(239, 68, 68, 0.22);
+}
+
+.reset-data-confirmation {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px;
+  border: 1px solid rgba(239, 68, 68, 0.38);
+  border-radius: 12px;
+  background: rgba(127, 29, 29, 0.12);
+}
+
+.reset-data-confirmation p,
+.reset-data-confirmation label {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+}
+
+.reset-data-confirmation input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--card-border);
+  border-radius: 9px;
+  background: var(--bg-dark);
+  color: var(--text-main);
+}
+
+.reset-data-confirmation-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.reset-data-confirm-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
 /* GTA 6 Style Home Dashboard */
 .gta-user-card {
   display: flex;
@@ -2022,6 +2100,59 @@ body {
 .active-workout-header h2 {
   font-size: 1.2rem;
   font-weight: 700;
+}
+
+.workout-resume-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 14px;
+  padding: 12px;
+  border-color: rgba(16, 185, 129, 0.45);
+}
+
+.workout-resume-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  font-size: 0.82rem;
+}
+
+.workout-resume-copy span {
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.workout-resume-actions {
+  display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.active-workout-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 12px;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.active-workout-notes textarea {
+  width: 100%;
+  min-height: 54px;
+  resize: vertical;
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: var(--card-bg);
+  color: var(--text-main);
+  font: inherit;
 }
 
 .timer-badge {

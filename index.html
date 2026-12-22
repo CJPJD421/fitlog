@@ -44,6 +44,17 @@
           </div>
         </div>
 
+        <div id="workout-resume-banner" class="card workout-resume-banner hidden" role="status">
+          <div class="workout-resume-copy">
+            <strong>Workout in progress</strong>
+            <span id="workout-resume-name"></span>
+          </div>
+          <div class="workout-resume-actions">
+            <button type="button" id="resume-workout-btn" class="btn btn-sm btn-primary">Resume Workout</button>
+            <button type="button" id="discard-workout-draft-btn" class="btn btn-sm btn-ghost">Discard Draft</button>
+          </div>
+        </div>
+
         <div class="gta-section-label">FITNESS & HEALTH</div>
 
         <!-- Center Stack of Main Cards -->
@@ -686,6 +697,20 @@
               Import Backup (JSON)
             </button>
           </div>
+          <div id="backup-reminder" class="backup-reminder" role="status" aria-live="polite"></div>
+          <div class="reset-data-actions">
+            <p class="reset-data-reminder">Export a JSON backup before resetting. This permanently deletes saved data on this device.</p>
+            <button type="button" id="reset-all-data-btn" class="btn btn-full reset-data-button">Reset All Data</button>
+          </div>
+          <div id="reset-data-confirmation" class="reset-data-confirmation hidden" role="alert">
+            <p>To confirm the permanent wipe, type <code>RESET</code>.</p>
+            <label for="reset-data-input">Confirmation</label>
+            <input type="text" id="reset-data-input" autocomplete="off" autocapitalize="characters" spellcheck="false">
+            <div class="reset-data-confirmation-actions">
+              <button type="button" id="cancel-reset-data-btn" class="btn btn-outline">Cancel</button>
+              <button type="button" id="confirm-reset-data-btn" class="btn reset-data-confirm-button" disabled>Confirm Wipe</button>
+            </div>
+          </div>
         </div>
       </section>
     </main>
@@ -1111,6 +1136,11 @@
             <button id="finish-workout-btn" class="btn btn-sm btn-primary">Finish</button>
           </div>
         </div>
+
+        <label class="active-workout-notes">
+          <span>Workout notes</span>
+          <textarea id="active-workout-notes" rows="2" placeholder="Optional notes for this session"></textarea>
+        </label>
 
         <div id="active-workout-exercises-container" class="active-exercises-list">
           <!-- Dynamically populated active exercise cards -->
