@@ -119,6 +119,8 @@ let restTimerInterval = null;
 let currentEditingRoutineId = null;
 let currentEditingRoutineExercises = [];
 let exercisePickerCallback = null;
+let exerciseDetailBackAction = null;
+let exerciseDetailAddAction = null;
 let calendarYear = new Date().getFullYear();
 let calendarMonth = new Date().getMonth();
 let selectedCalendarDateStr = null;
@@ -3349,7 +3351,7 @@ function setupWorkoutHandlers() {
   // Open Exercise Library Button
   document.getElementById('open-exercise-library-btn').addEventListener('click', () => {
     openExercisePicker((selectedEx) => {
-      openExerciseDetailModal(selectedEx.id);
+      openExerciseDetailModal(selectedEx.id, 'weight_reps', 'km', { returnToPicker: true });
     });
   });
 
@@ -3361,21 +3363,25 @@ function setupWorkoutHandlers() {
   });
   document.getElementById('active-add-exercise-btn').addEventListener('click', () => {
     openExercisePicker((selectedEx) => {
-      if (!activeWorkout) return;
-      const stats = getExerciseStats(selectedEx.id);
-      activeWorkout.exercises.push({
-        exerciseId: selectedEx.id,
-        name: selectedEx.name,
-        restSeconds: 90,
-        trackingMode: 'weight_reps',
-        distanceUnit: 'km',
-        sets: [
-          { setNum: 1, weight: '', reps: '', completed: false },
-          { setNum: 2, weight: '', reps: '', completed: false },
-          { setNum: 3, weight: '', reps: '', completed: false }
-        ]
+      openExerciseDetailModal(selectedEx.id, 'weight_reps', 'km', {
+        returnToPicker: true,
+        onAdd: () => {
+          if (!activeWorkout) return;
+          activeWorkout.exercises.push({
+            exerciseId: selectedEx.id,
+            name: selectedEx.name,
+            restSeconds: 90,
+            trackingMode: 'weight_reps',
+            distanceUnit: 'km',
+            sets: [
+              { setNum: 1, weight: '', reps: '', completed: false },
+              { setNum: 2, weight: '', reps: '', completed: false },
+              { setNum: 3, weight: '', reps: '', completed: false }
+            ]
+          });
+          renderActiveWorkout();
+        }
       });
-      renderActiveWorkout();
     });
   });
 
@@ -3423,13 +3429,18 @@ function setupWorkoutHandlers() {
 
   document.getElementById('routine-add-exercise-btn').addEventListener('click', () => {
     openExercisePicker((selectedEx) => {
-      currentEditingRoutineExercises.push({
-        exerciseId: selectedEx.id,
-        targetSets: 3,
-        restSeconds: 90,
-        trackingMode: 'weight_reps'
+      openExerciseDetailModal(selectedEx.id, 'weight_reps', 'km', {
+        returnToPicker: true,
+        onAdd: () => {
+          currentEditingRoutineExercises.push({
+            exerciseId: selectedEx.id,
+            targetSets: 3,
+            restSeconds: 90,
+            trackingMode: 'weight_reps'
+          });
+          renderRoutineEditorExercisesList();
+        }
       });
-      renderRoutineEditorExercisesList();
     });
   });
 
@@ -3483,6 +3494,15 @@ function setupWorkoutHandlers() {
   document.getElementById('close-exercise-detail-btn').addEventListener('click', () => {
     stopExerciseAnimation();
     document.getElementById('exercise-detail-modal').classList.add('hidden');
+    exerciseDetailBackAction = null;
+    exerciseDetailAddAction = null;
+  });
+  document.getElementById('exercise-detail-back-btn').addEventListener('click', () => {
+    if (!exerciseDetailBackAction) return;
+    stopExerciseAnimation();
+    exerciseDetailBackAction();
+    exerciseDetailBackAction = null;
+    exerciseDetailAddAction = null;
   });
 
   // Custom Exercise Form Submit
@@ -3747,6 +3767,10 @@ function renderRoutineEditorExercisesList() {
 }
 
 // --- Exercise Picker Modal ---
+function getExerciseYouTubeSearchUrl(exerciseName) {
+  return `https://www.youtube.com/results?search_query=${encodeURIComponent(String(exerciseName || '').trim())}`;
+}
+
 function openExercisePicker(callback) {
   exercisePickerCallback = callback;
   document.getElementById('exercise-search-input').value = '';
@@ -3799,7 +3823,12 @@ function renderExercisePickerList() {
         <span class="api-item-title">${escapeHtml(ex.name)} ${ex.isCustom ? '<span class="badge">Custom</span>' : ''}</span>
         <span class="api-item-sub">${muscleStr} • ${ex.category || 'strength'}</span>
       </div>
+      <a class="exercise-youtube-link" href="${escapeHtml(getExerciseYouTubeSearchUrl(ex.name))}" target="_blank" rel="noopener noreferrer">YouTube</a>
     `;
+
+    item.querySelector('.exercise-youtube-link').addEventListener('click', event => {
+      event.stopPropagation();
+    });
 
     item.addEventListener('click', () => {
       document.getElementById('exercise-picker-modal').classList.add('hidden');
@@ -3813,9 +3842,18 @@ function renderExercisePickerList() {
 }
 
 // --- Exercise Detail Modal ---
-function openExerciseDetailModal(exerciseId, trackingMode = 'weight_reps', distanceUnit = 'km') {
+function openExerciseDetailModal(exerciseId, trackingMode = 'weight_reps', distanceUnit = 'km', navigation = {}) {
   const ex = getExerciseById(exerciseId);
   document.getElementById('exercise-detail-title').textContent = ex.name;
+  const backButton = document.getElementById('exercise-detail-back-btn');
+  backButton.classList.toggle('hidden', !navigation.returnToPicker);
+  exerciseDetailBackAction = navigation.returnToPicker
+    ? () => {
+      document.getElementById('exercise-detail-modal').classList.add('hidden');
+      document.getElementById('exercise-picker-modal').classList.remove('hidden');
+    }
+    : null;
+  exerciseDetailAddAction = typeof navigation.onAdd === 'function' ? navigation.onAdd : null;
 
   const bodyEl = document.getElementById('exercise-detail-body');
   const stats = getExerciseStats(exerciseId);
@@ -3859,6 +3897,8 @@ function openExerciseDetailModal(exerciseId, trackingMode = 'weight_reps', dista
       <span>Category: ${ex.category || 'strength'}</span>
     </div>
 
+    <a class="exercise-youtube-link exercise-detail-youtube" href="${escapeHtml(getExerciseYouTubeSearchUrl(ex.name))}" target="_blank" rel="noopener noreferrer">▶ Watch on YouTube</a>
+
     <div class="card" style="background: #09090b; padding: 10px;">
       ${personalRecords}
     </div>
@@ -3872,6 +3912,23 @@ function openExerciseDetailModal(exerciseId, trackingMode = 'weight_reps', dista
       </div>
     ` : ''}
   `;
+
+  if (exerciseDetailAddAction) {
+    const addButton = document.createElement('button');
+    addButton.type = 'button';
+    addButton.className = 'btn btn-primary btn-full';
+    addButton.textContent = 'Add Exercise';
+    addButton.addEventListener('click', () => {
+      if (!exerciseDetailAddAction) return;
+      exerciseDetailAddAction();
+      stopExerciseAnimation();
+      document.getElementById('exercise-detail-modal').classList.add('hidden');
+      document.getElementById('exercise-picker-modal').classList.remove('hidden');
+      exerciseDetailBackAction = null;
+      exerciseDetailAddAction = null;
+    });
+    bodyEl.appendChild(addButton);
+  }
 
   startExerciseAnimation(ex);
   document.getElementById('exercise-detail-modal').classList.remove('hidden');
