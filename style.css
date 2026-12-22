@@ -837,6 +837,100 @@ body {
   background: #27272a;
 }
 
+.gta-push-pull-fab {
+  left: 20px;
+  right: auto;
+}
+
+.push-pull-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.push-pull-date-label {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+.push-pull-item {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.push-pull-item-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.push-pull-item-header h2 {
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.push-pull-total {
+  color: var(--primary);
+  font-size: 1rem;
+  white-space: nowrap;
+}
+
+.push-pull-history {
+  display: flex;
+  justify-content: space-between;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+}
+
+.push-pull-quick-add {
+  display: flex;
+  gap: 8px;
+}
+
+.push-pull-quick-add .btn {
+  flex: 1;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.push-pull-custom-form {
+  display: flex;
+  gap: 8px;
+}
+
+.push-pull-custom-form input {
+  flex: 1;
+  min-width: 0;
+  background: #09090b;
+  border: 1px solid var(--card-border);
+  color: var(--text-main);
+  padding: 8px 10px;
+  border-radius: 8px;
+  font: inherit;
+}
+
+.push-pull-custom-form input:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
+.push-pull-auto-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.push-pull-auto-toggle input {
+  accent-color: var(--primary);
+}
+
 .nav-tab:active {
   transform: scale(0.95);
 }
@@ -1274,6 +1368,10 @@ body {
 
 .calendar-dot.nutrition-dot {
   background: #3b82f6;
+}
+
+.calendar-dot.push-pull-dot {
+  background: #f59e0b;
 }
 
 #selected-day-log {

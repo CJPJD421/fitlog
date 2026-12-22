@@ -123,6 +123,56 @@
         <button id="home-settings-btn" class="gta-settings-fab" aria-label="Settings">
           <svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="2" fill="none"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
+        <button id="home-push-pull-btn" class="gta-settings-fab gta-push-pull-fab" aria-label="Push/Pull" title="Push/Pull">
+          <svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="2" fill="none"><path d="M7 7h10M7 17h10"/><path d="m13 3 4 4-4 4M11 13l-4 4 4 4"/></svg>
+        </button>
+      </section>
+
+      <!-- PUSH/PULL TRACKER TAB -->
+      <section id="push-pull-tab" class="tab-content">
+        <div class="push-pull-date-label" id="push-pull-date-label"></div>
+        <div id="push-pull-list" class="push-pull-list">
+          <article class="card push-pull-item" data-exercise="pushUps">
+            <div class="push-pull-item-header">
+              <h2>Push-ups</h2>
+              <strong class="push-pull-total" id="push-pull-total-pushUps">0 / 20</strong>
+            </div>
+            <p class="push-pull-history">
+              <span id="push-pull-yesterday-pushUps">Yesterday: 0</span>
+              <span id="push-pull-pb-pushUps">PB: 0</span>
+            </p>
+            <div class="push-pull-quick-add">
+              <button type="button" class="btn btn-secondary btn-sm" data-push-pull-action="add" data-exercise="pushUps" data-amount="1">+1</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-push-pull-action="add" data-exercise="pushUps" data-amount="2">+2</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-push-pull-action="add" data-exercise="pushUps" data-amount="5">+5</button>
+              <button type="button" class="btn btn-outline btn-sm" data-push-pull-action="undo" data-exercise="pushUps" aria-label="Undo one push-up">-1</button>
+            </div>
+            <form class="push-pull-custom-form" data-exercise="pushUps">
+              <input type="number" min="1" step="1" inputmode="numeric" placeholder="Custom reps" aria-label="Custom push-up reps">
+              <button type="submit" class="btn btn-primary btn-sm">Add</button>
+            </form>
+          </article>
+          <article class="card push-pull-item" data-exercise="pullUps">
+            <div class="push-pull-item-header">
+              <h2>Pull-ups</h2>
+              <strong class="push-pull-total" id="push-pull-total-pullUps">0 / 20</strong>
+            </div>
+            <p class="push-pull-history">
+              <span id="push-pull-yesterday-pullUps">Yesterday: 0</span>
+              <span id="push-pull-pb-pullUps">PB: 0</span>
+            </p>
+            <div class="push-pull-quick-add">
+              <button type="button" class="btn btn-secondary btn-sm" data-push-pull-action="add" data-exercise="pullUps" data-amount="1">+1</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-push-pull-action="add" data-exercise="pullUps" data-amount="2">+2</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-push-pull-action="add" data-exercise="pullUps" data-amount="5">+5</button>
+              <button type="button" class="btn btn-outline btn-sm" data-push-pull-action="undo" data-exercise="pullUps" aria-label="Undo one pull-up">-1</button>
+            </div>
+            <form class="push-pull-custom-form" data-exercise="pullUps">
+              <input type="number" min="1" step="1" inputmode="numeric" placeholder="Custom reps" aria-label="Custom pull-up reps">
+              <button type="submit" class="btn btn-primary btn-sm">Add</button>
+            </form>
+          </article>
+        </div>
       </section>
 
       <!-- NUTRITION TAB -->
@@ -442,6 +492,42 @@
               </div>
             </div>
             <button type="submit" class="btn btn-secondary btn-full">Save Custom Goals</button>
+          </form>
+        </div>
+
+        <div class="card settings-card">
+          <h2>Push/Pull Goals</h2>
+          <form id="push-pull-goals-form" class="form-grid">
+            <div class="form-row split-2">
+              <div class="form-group">
+                <label for="push-pull-goal-pushUps">Push-ups daily goal</label>
+                <input type="number" id="push-pull-goal-pushUps" min="1" step="1" required>
+              </div>
+              <div class="form-group">
+                <label for="push-pull-goal-pullUps">Pull-ups daily goal</label>
+                <input type="number" id="push-pull-goal-pullUps" min="1" step="1" required>
+              </div>
+            </div>
+            <label class="push-pull-auto-toggle">
+              <input type="checkbox" id="push-pull-auto-increase">
+              <span>Auto-Increase Goal</span>
+            </label>
+            <div class="form-group">
+              <label for="push-pull-increment">Increase by per day when goal is hit</label>
+              <select id="push-pull-increment" class="full-select">
+                <option value="1">+1</option>
+                <option value="2">+2</option>
+                <option value="3">+3</option>
+                <option value="4">+4</option>
+                <option value="5">+5</option>
+                <option value="6">+6</option>
+                <option value="7">+7</option>
+                <option value="8">+8</option>
+                <option value="9">+9</option>
+                <option value="10">+10</option>
+              </select>
+            </div>
+            <button type="submit" class="btn btn-secondary btn-full">Save Push/Pull Goals</button>
           </form>
         </div>
 

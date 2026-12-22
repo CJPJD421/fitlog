@@ -36,10 +36,16 @@ const defaultData = {
   routines: [],
   workoutHistory: [],
   exerciseStats: {},
-  logs: {}
+  logs: {},
+  pushPull: {
+    goals: { pushUps: 20, pullUps: 20 },
+    autoIncrease: false,
+    increment: 1,
+    logs: {}
+  }
 };
 
-let appData = { ...defaultData };
+let appData = { ...defaultData, pushPull: normalizePushPullData(defaultData.pushPull) };
 let currentDateStr = getTodayDateStr();
 
 // Modal & Selection State
@@ -115,6 +121,23 @@ function formatDateToStr(dateObj) {
   return `${year}-${month}-${day}`;
 }
 
+function normalizePushPullData(data) {
+  const pushPull = data && typeof data === 'object' ? data : {};
+  const goals = pushPull.goals && typeof pushPull.goals === 'object' ? pushPull.goals : {};
+  const pushUpsGoal = Number(goals.pushUps);
+  const pullUpsGoal = Number(goals.pullUps);
+  const increment = Number(pushPull.increment);
+  return {
+    goals: {
+      pushUps: Number.isSafeInteger(pushUpsGoal) && pushUpsGoal > 0 ? pushUpsGoal : 20,
+      pullUps: Number.isSafeInteger(pullUpsGoal) && pullUpsGoal > 0 ? pullUpsGoal : 20
+    },
+    autoIncrease: pushPull.autoIncrease === true,
+    increment: Number.isSafeInteger(increment) && increment > 0 ? increment : 1,
+    logs: pushPull.logs && typeof pushPull.logs === 'object' && !Array.isArray(pushPull.logs) ? pushPull.logs : {}
+  };
+}
+
 // Format date string for user friendly display
 function getFriendlyDateLabel(dateStr) {
   const today = getTodayDateStr();
@@ -161,7 +184,8 @@ function loadData() {
         routines: parsed.routines || [],
         workoutHistory: parsed.workoutHistory || [],
         exerciseStats: parsed.exerciseStats || {},
-        logs: parsed.logs || {}
+        logs: parsed.logs || {},
+        pushPull: normalizePushPullData(parsed.pushPull)
       };
       // Migrate / ensure restSeconds for existing routine exercises
       if (appData.routines) {
@@ -176,11 +200,12 @@ function loadData() {
         });
       }
     } else {
+      appData = { ...defaultData, pushPull: normalizePushPullData(defaultData.pushPull) };
       saveData();
     }
   } catch (e) {
     console.error('Failed to load local storage data:', e);
-    appData = { ...defaultData };
+    appData = { ...defaultData, pushPull: normalizePushPullData(defaultData.pushPull) };
   }
 }
 
@@ -286,12 +311,14 @@ function setupTabNavigation() {
   document.getElementById('card-nav-nutrition')?.addEventListener('click', () => switchTab('nutrition-tab'));
   document.getElementById('card-nav-calendar')?.addEventListener('click', () => switchTab('calendar-tab'));
   document.getElementById('home-settings-btn')?.addEventListener('click', () => switchTab('settings-tab'));
+  document.getElementById('home-push-pull-btn')?.addEventListener('click', () => switchTab('push-pull-tab'));
 }
 
 function switchTab(targetTabId) {
   const headerTitle = document.getElementById('header-title');
   const homeBackBtn = document.getElementById('home-back-btn');
   const fabBtn = document.getElementById('home-settings-btn');
+  const pushPullFab = document.getElementById('home-push-pull-btn');
 
   document.querySelectorAll('.tab-content').forEach(tab => {
     tab.classList.remove('active');
@@ -305,15 +332,21 @@ function switchTab(targetTabId) {
   if (targetTabId === 'home-tab') {
     if (homeBackBtn) homeBackBtn.classList.add('hidden');
     if (fabBtn) fabBtn.classList.remove('hidden');
+    if (pushPullFab) pushPullFab.classList.remove('hidden');
     if (headerTitle) headerTitle.textContent = 'Home';
     renderHomeDashboard();
   } else {
     if (homeBackBtn) homeBackBtn.classList.remove('hidden');
     if (fabBtn) fabBtn.classList.add('hidden');
+    if (pushPullFab) pushPullFab.classList.add('hidden');
     if (targetTabId === 'nutrition-tab') headerTitle.textContent = 'Nutrition';
     else if (targetTabId === 'workouts-tab') headerTitle.textContent = 'Workouts';
     else if (targetTabId === 'calendar-tab') headerTitle.textContent = 'Calendar';
     else if (targetTabId === 'settings-tab') headerTitle.textContent = 'Settings';
+    else if (targetTabId === 'push-pull-tab') {
+      headerTitle.textContent = 'Push/Pull';
+      renderPushPullTracker();
+    }
   }
 
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -328,6 +361,7 @@ function renderAll() {
   renderRepeatsList();
   renderMyMealsList();
   renderSettingsInputs();
+  renderPushPullTracker();
 
   // Step 3 Render Workouts
   renderRoutinesList();
@@ -722,6 +756,12 @@ function renderSettingsInputs() {
 
   const startDateInput = document.getElementById('schedule-start-date');
   if (startDateInput) startDateInput.value = schedule.startDate || getTodayDateStr();
+
+  const pushPull = appData.pushPull;
+  document.getElementById('push-pull-goal-pushUps').value = pushPull.goals.pushUps;
+  document.getElementById('push-pull-goal-pullUps').value = pushPull.goals.pullUps;
+  document.getElementById('push-pull-auto-increase').checked = pushPull.autoIncrease;
+  document.getElementById('push-pull-increment').value = String(pushPull.increment);
 }
 
 // --- CRUD Actions ---
@@ -893,6 +933,123 @@ function setupFormsAndCalculators() {
 
   // Schedule & Profile Settings
   setupScheduleSettings();
+  setupPushPullTracker();
+}
+
+function setupPushPullTracker() {
+  const list = document.getElementById('push-pull-list');
+  if (list) {
+    list.addEventListener('click', event => {
+      const button = event.target.closest('button[data-push-pull-action]');
+      if (!button) return;
+      const exercise = button.dataset.exercise;
+      const amount = button.dataset.pushPullAction === 'undo' ? -1 : Number(button.dataset.amount);
+      addPushPullReps(exercise, amount);
+    });
+  }
+
+  document.querySelectorAll('.push-pull-custom-form').forEach(form => {
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const input = form.querySelector('input');
+      const reps = Number(input.value);
+      if (!Number.isSafeInteger(reps) || reps <= 0) {
+        showToast('Enter a whole number of reps greater than zero');
+        return;
+      }
+      addPushPullReps(form.dataset.exercise, reps);
+      input.value = '';
+    });
+  });
+
+  const goalsForm = document.getElementById('push-pull-goals-form');
+  if (goalsForm) {
+    goalsForm.addEventListener('submit', event => {
+      event.preventDefault();
+      const pushUpsGoal = Number(document.getElementById('push-pull-goal-pushUps').value);
+      const pullUpsGoal = Number(document.getElementById('push-pull-goal-pullUps').value);
+      const increment = Number(document.getElementById('push-pull-increment').value);
+      if (!Number.isSafeInteger(pushUpsGoal) || pushUpsGoal < 1 ||
+          !Number.isSafeInteger(pullUpsGoal) || pullUpsGoal < 1 ||
+          !Number.isSafeInteger(increment) || increment < 1) {
+        showToast('Goals and increments must be whole numbers greater than zero');
+        return;
+      }
+
+      appData.pushPull.goals = { pushUps: pushUpsGoal, pullUps: pullUpsGoal };
+      appData.pushPull.autoIncrease = document.getElementById('push-pull-auto-increase').checked;
+      appData.pushPull.increment = increment;
+      saveData();
+      renderAll();
+      showToast('Push/Pull goals saved');
+    });
+  }
+}
+
+function getPushPullDay(dateKey) {
+  const day = appData.pushPull.logs[dateKey];
+  if (!day || typeof day !== 'object') return { pushUps: 0, pullUps: 0 };
+  return {
+    pushUps: Math.max(0, Number(day.pushUps) || 0),
+    pullUps: Math.max(0, Number(day.pullUps) || 0)
+  };
+}
+
+function getPushPullPersonalBest(exercise) {
+  return Object.values(appData.pushPull.logs).reduce((best, day) => {
+    return Math.max(best, Math.max(0, Number(day && day[exercise]) || 0));
+  }, 0);
+}
+
+function renderPushPullTracker() {
+  const pushPull = appData.pushPull;
+  if (!pushPull) return;
+
+  const today = getTodayDateStr();
+  const yesterdayDate = new Date(`${today}T00:00:00`);
+  yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+  const yesterday = getPushPullDay(formatDateToStr(yesterdayDate));
+  const todayTotals = getPushPullDay(today);
+  const dateLabel = document.getElementById('push-pull-date-label');
+  if (dateLabel) dateLabel.textContent = getFriendlyDateLabel(today);
+
+  ['pushUps', 'pullUps'].forEach(exercise => {
+    const totalEl = document.getElementById(`push-pull-total-${exercise}`);
+    const yesterdayEl = document.getElementById(`push-pull-yesterday-${exercise}`);
+    const pbEl = document.getElementById(`push-pull-pb-${exercise}`);
+    if (totalEl) totalEl.textContent = `${todayTotals[exercise]} / ${pushPull.goals[exercise]}`;
+    if (yesterdayEl) yesterdayEl.textContent = `Yesterday: ${yesterday[exercise]}`;
+    if (pbEl) pbEl.textContent = `PB: ${getPushPullPersonalBest(exercise)}`;
+  });
+}
+
+function addPushPullReps(exercise, amount) {
+  if (!['pushUps', 'pullUps'].includes(exercise) || !Number.isSafeInteger(amount) || amount === 0) return;
+
+  const today = getTodayDateStr();
+  const day = appData.pushPull.logs[today] || {
+    pushUps: 0,
+    pullUps: 0,
+    goals: {},
+    goalIncreased: {}
+  };
+  day.goals = day.goals || {};
+  day.goalIncreased = day.goalIncreased || {};
+  day[exercise] = Math.max(0, (Number(day[exercise]) || 0) + amount);
+  day.goals[exercise] = appData.pushPull.goals[exercise];
+
+  if (amount > 0 && appData.pushPull.autoIncrease && !day.goalIncreased[exercise] &&
+      day[exercise] >= appData.pushPull.goals[exercise]) {
+    appData.pushPull.goals[exercise] += appData.pushPull.increment;
+    day.goals[exercise] = appData.pushPull.goals[exercise];
+    day.goalIncreased[exercise] = true;
+  }
+
+  appData.pushPull.logs[today] = day;
+  saveData();
+  renderPushPullTracker();
+  renderWorkoutCalendar();
+  if (selectedCalendarDateStr === today) showDayLog(today);
 }
 
 function setupScheduleSettings() {
@@ -995,7 +1152,8 @@ function setupBackupHandlers() {
           routines: imported.routines || [],
           workoutHistory: imported.workoutHistory || [],
           exerciseStats: imported.exerciseStats || {},
-          logs: imported.logs || {}
+          logs: imported.logs || {},
+          pushPull: normalizePushPullData(imported.pushPull)
         };
 
         saveData();
@@ -2930,14 +3088,17 @@ function renderWorkoutCalendar() {
 
     const hasWorkouts = workoutMap[dateKey] && workoutMap[dateKey].length > 0;
     const hasNutrition = appData.logs[dateKey] && appData.logs[dateKey].length > 0;
+    const pushPullTotals = getPushPullDay(dateKey);
+    const hasPushPull = pushPullTotals.pushUps > 0 || pushPullTotals.pullUps > 0;
 
-    if (hasWorkouts || hasNutrition) {
+    if (hasWorkouts || hasNutrition || hasPushPull) {
       dayCell.classList.add('has-data');
       if (hasWorkouts) dayCell.classList.add('workout-day');
 
       let dotsHtml = '<div class="calendar-dots">';
       if (hasWorkouts) dotsHtml += '<div class="calendar-dot workout-dot" title="Workout logged"></div>';
       if (hasNutrition) dotsHtml += '<div class="calendar-dot nutrition-dot" title="Nutrition logged"></div>';
+      if (hasPushPull) dotsHtml += '<div class="calendar-dot push-pull-dot" title="Push/Pull logged"></div>';
       dotsHtml += '</div>';
 
       dayCell.innerHTML = `<span>${day}</span>${dotsHtml}`;
@@ -3022,8 +3183,37 @@ function showDayLog(dateKey) {
     🏋️ Workout Summary
   </h4>`;
 
-  if (workoutSessions.length > 0) {
+  const pushPullDay = getPushPullDay(dateKey);
+  const hasPushPull = pushPullDay.pushUps > 0 || pushPullDay.pullUps > 0;
+  const pushPullLog = appData.pushPull.logs[dateKey];
+
+  if (workoutSessions.length > 0 || hasPushPull) {
     workoutSection.innerHTML = workoutHtml;
+    if (hasPushPull) {
+      const pushPullCard = document.createElement('div');
+      pushPullCard.className = 'card push-pull-calendar-summary';
+      pushPullCard.style.background = '#09090b';
+      pushPullCard.style.padding = '12px';
+      pushPullCard.style.marginBottom = '10px';
+
+      const pushPullTitle = document.createElement('h5');
+      pushPullTitle.textContent = 'Push/Pull';
+      pushPullTitle.style.cssText = 'font-size: 0.9rem; font-weight: 700; margin-bottom: 6px;';
+      pushPullCard.appendChild(pushPullTitle);
+
+      ['pushUps', 'pullUps'].forEach(exercise => {
+        if (pushPullDay[exercise] <= 0) return;
+        const exerciseRow = document.createElement('div');
+        const goal = Number((pushPullLog.goals || {})[exercise] || appData.pushPull.goals[exercise]) || 0;
+        const name = exercise === 'pushUps' ? 'Push-ups' : 'Pull-ups';
+        exerciseRow.className = 'section-desc';
+        exerciseRow.textContent = `${name}: ${pushPullDay[exercise]} / ${goal} reps`;
+        pushPullCard.appendChild(exerciseRow);
+      });
+
+      workoutSection.appendChild(pushPullCard);
+    }
+
     workoutSessions.forEach(sess => {
       const sessCard = document.createElement('div');
       sessCard.className = 'card';
