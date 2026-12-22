@@ -38,7 +38,8 @@
             <span id="home-user-status" class="gta-user-status">On Schedule</span>
           </div>
           <div class="gta-user-avatar">
-            <svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="2" fill="none"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            <svg id="home-user-avatar-placeholder" viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="2" fill="none"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            <img id="home-user-avatar-image" class="hidden" alt="Profile picture">
           </div>
         </div>
 
@@ -558,6 +559,18 @@
             <div class="form-group">
               <label for="user-name-input">Profile Name</label>
               <input type="text" id="user-name-input" placeholder="e.g. Jason" required>
+            </div>
+
+            <div class="profile-picture-control">
+              <div class="profile-avatar-preview">
+                <svg id="profile-picture-placeholder" viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="2" fill="none"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                <img id="profile-picture-preview-image" class="hidden" alt="Current profile picture">
+              </div>
+              <div class="profile-picture-actions">
+                <button type="button" id="upload-profile-picture-btn" class="btn btn-outline btn-sm">Upload Photo</button>
+                <input type="file" id="profile-picture-input" accept="image/*" class="hidden">
+                <button type="button" id="remove-profile-picture-btn" class="btn btn-ghost btn-sm hidden">Remove Photo</button>
+              </div>
             </div>
 
             <div class="form-group">

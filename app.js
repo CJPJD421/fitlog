@@ -13,6 +13,9 @@ const defaultData = {
   user: {
     name: 'Jason'
   },
+  profile: {
+    avatarDataUrl: ''
+  },
   schedule: {
     preset: '5on2off',
     daysOn: 5,
@@ -45,7 +48,7 @@ const defaultData = {
   }
 };
 
-let appData = { ...defaultData, pushPull: normalizePushPullData(defaultData.pushPull) };
+let appData = { ...defaultData, profile: { ...defaultData.profile }, pushPull: normalizePushPullData(defaultData.pushPull) };
 let currentDateStr = getTodayDateStr();
 
 // Modal & Selection State
@@ -100,6 +103,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   setupTabNavigation();
   setupDateControls();
   setupFormsAndCalculators();
+  setupProfilePictureControls();
   setupRepeatsAndMyMealsSections();
   setupBackupHandlers();
   setupModals();
@@ -209,6 +213,10 @@ function loadData() {
       const parsed = JSON.parse(raw);
       appData = {
         user: { ...defaultData.user, ...(parsed.user || {}) },
+        profile: {
+          ...defaultData.profile,
+          ...(parsed.profile && typeof parsed.profile === 'object' && !Array.isArray(parsed.profile) ? parsed.profile : {})
+        },
         schedule: { ...defaultData.schedule, ...(parsed.schedule || {}) },
         targets: { ...defaultData.targets, ...parsed.targets },
         settings: { ...defaultData.settings, ...parsed.settings },
@@ -236,7 +244,7 @@ function loadData() {
       }
       normalizeRoutineTrackingModes(appData.routines);
     } else {
-      appData = { ...defaultData, pushPull: normalizePushPullData(defaultData.pushPull) };
+      appData = { ...defaultData, profile: { ...defaultData.profile }, pushPull: normalizePushPullData(defaultData.pushPull) };
       saveData();
     }
   } catch (e) {
@@ -417,6 +425,7 @@ function renderHomeDashboard() {
   // Set user name
   const nameEl = document.getElementById('home-user-name');
   if (nameEl) nameEl.textContent = user.name || 'Jason';
+  renderProfileAvatar();
 
   // Calculate Schedule Position
   const startDateStr = schedule.startDate || getTodayDateStr();
@@ -858,6 +867,7 @@ function renderSettingsInputs() {
   // Profile & Schedule
   const user = appData.user || { name: 'Jason' };
   const schedule = appData.schedule || { preset: '5on2off', daysOn: 5, daysOff: 2, startDate: getTodayDateStr() };
+  renderProfileAvatar();
 
   const nameInput = document.getElementById('user-name-input');
   if (nameInput) nameInput.value = user.name || 'Jason';
@@ -885,6 +895,31 @@ function renderSettingsInputs() {
   document.getElementById('push-pull-goal-pullUps').value = pushPull.goals.pullUps;
   document.getElementById('push-pull-auto-increase').checked = pushPull.autoIncrease;
   document.getElementById('push-pull-increment').value = String(pushPull.increment);
+}
+
+function renderProfileAvatar() {
+  const avatarDataUrl = appData.profile && appData.profile.avatarDataUrl;
+  const homeImage = document.getElementById('home-user-avatar-image');
+  const homePlaceholder = document.getElementById('home-user-avatar-placeholder');
+  const previewImage = document.getElementById('profile-picture-preview-image');
+  const previewPlaceholder = document.getElementById('profile-picture-placeholder');
+  const removeButton = document.getElementById('remove-profile-picture-btn');
+
+  [homeImage, previewImage].forEach(image => {
+    if (!image) return;
+    if (avatarDataUrl) {
+      image.src = avatarDataUrl;
+      image.classList.remove('hidden');
+    } else {
+      image.removeAttribute('src');
+      image.classList.add('hidden');
+    }
+  });
+
+  [homePlaceholder, previewPlaceholder].forEach(placeholder => {
+    if (placeholder) placeholder.classList.toggle('hidden', Boolean(avatarDataUrl));
+  });
+  if (removeButton) removeButton.classList.toggle('hidden', !avatarDataUrl);
 }
 
 // --- CRUD Actions ---
@@ -1221,6 +1256,82 @@ function setupScheduleSettings() {
   }
 }
 
+function resizeProfileImage(file) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    const objectUrl = URL.createObjectURL(file);
+
+    image.onload = () => {
+      try {
+        const cropSize = Math.min(image.naturalWidth, image.naturalHeight);
+        if (!cropSize) throw new Error('Image has no dimensions');
+
+        const canvas = document.createElement('canvas');
+        canvas.width = 256;
+        canvas.height = 256;
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('Canvas is unavailable');
+
+        const cropX = (image.naturalWidth - cropSize) / 2;
+        const cropY = (image.naturalHeight - cropSize) / 2;
+        context.drawImage(image, cropX, cropY, cropSize, cropSize, 0, 0, 256, 256);
+        resolve(canvas.toDataURL('image/jpeg', 0.8));
+      } catch (error) {
+        reject(error);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+
+    image.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('Image could not be decoded'));
+    };
+    image.src = objectUrl;
+  });
+}
+
+function setupProfilePictureControls() {
+  const uploadButton = document.getElementById('upload-profile-picture-btn');
+  const removeButton = document.getElementById('remove-profile-picture-btn');
+  const fileInput = document.getElementById('profile-picture-input');
+
+  uploadButton.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files && fileInput.files[0];
+    if (!file) return;
+    if (file.type && !file.type.startsWith('image/')) {
+      showToast('Choose an image file.');
+      fileInput.value = '';
+      return;
+    }
+
+    uploadButton.disabled = true;
+    try {
+      const avatarDataUrl = await resizeProfileImage(file);
+      if (!appData.profile) appData.profile = { avatarDataUrl: '' };
+      appData.profile.avatarDataUrl = avatarDataUrl;
+      saveData();
+      renderProfileAvatar();
+      showToast('Profile picture updated.');
+    } catch (error) {
+      console.error('Profile picture processing failed:', error);
+      showToast('Could not process that photo. Try another image.');
+    } finally {
+      uploadButton.disabled = false;
+      fileInput.value = '';
+    }
+  });
+
+  removeButton.addEventListener('click', () => {
+    if (!appData.profile || !appData.profile.avatarDataUrl) return;
+    appData.profile.avatarDataUrl = '';
+    saveData();
+    renderProfileAvatar();
+    showToast('Profile picture removed.');
+  });
+}
+
 // --- Backup Export & Import ---
 function setupBackupHandlers() {
   const exportBtn = document.getElementById('export-btn');
@@ -1261,6 +1372,10 @@ function setupBackupHandlers() {
 
         appData = {
           user: { ...defaultData.user, ...(imported.user || {}) },
+          profile: {
+            ...defaultData.profile,
+            ...(imported.profile && typeof imported.profile === 'object' && !Array.isArray(imported.profile) ? imported.profile : {})
+          },
           schedule: { ...defaultData.schedule, ...(imported.schedule || {}) },
           targets: { ...defaultData.targets, ...imported.targets },
           settings: { ...defaultData.settings, ...imported.settings },
