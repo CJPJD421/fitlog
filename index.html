@@ -443,7 +443,6 @@
                 </select>
               </div>
             </div>
-
             <div class="form-group">
               <label for="calc-activity">Activity Level</label>
               <select id="calc-activity" required>
@@ -657,14 +656,32 @@
             <span id="preview-item-source-badge" class="badge">OFF</span>
             <div class="form-row split-2" style="margin-top: 10px;">
               <div class="form-group">
-                <label for="preview-item-grams">Amount (grams/ml)</label>
-                <input type="number" id="preview-item-grams" min="1" value="100">
+                <label for="preview-item-quantity">Quantity</label>
+                <input type="text" id="preview-item-quantity" inputmode="decimal" value="100">
+              </div>
+              <div class="form-group">
+                <label for="preview-item-unit">Unit</label>
+                <select id="preview-item-unit">
+                  <option value="g">g</option><option value="mL">mL</option><option value="cup">cup</option>
+                  <option value="tbsp">tbsp</option><option value="tsp">tsp</option><option value="unit">unit / piece</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-row split-3">
+              <div class="form-group">
+                <label for="preview-item-serving-grams">1 piece/serving weight (g)</label>
+                <input type="number" id="preview-item-serving-grams" min="0" step="0.1" placeholder="Optional">
+              </div>
+              <div class="form-group">
+                <label for="preview-item-density">Density (g/mL)</label>
+                <input type="number" id="preview-item-density" min="0" step="0.01" placeholder="Optional">
               </div>
               <div class="form-group">
                 <label>Calculated Calories</label>
                 <div id="preview-calculated-cal" class="preview-cal-display">0 kcal</div>
               </div>
             </div>
+            <p class="section-desc">Fractions are supported. Volume uses item density when available, otherwise a 1:1 g/mL fallback. Set a piece weight or density to override the estimate.</p>
             <div class="preview-macros-row">
               <span id="preview-protein">Protein: 0g</span>
               <span id="preview-carbs">Carbs: 0g</span>
@@ -703,14 +720,32 @@
             <h3 id="barcode-preview-title">Scanned Item</h3>
             <div class="form-row split-2" style="margin-top: 10px;">
               <div class="form-group">
-                <label for="barcode-preview-grams">Amount (grams/ml)</label>
-                <input type="number" id="barcode-preview-grams" min="1" value="100">
+                <label for="barcode-preview-quantity">Quantity</label>
+                <input type="text" id="barcode-preview-quantity" inputmode="decimal" value="100">
+              </div>
+              <div class="form-group">
+                <label for="barcode-preview-unit">Unit</label>
+                <select id="barcode-preview-unit">
+                  <option value="g">g</option><option value="mL">mL</option><option value="cup">cup</option>
+                  <option value="tbsp">tbsp</option><option value="tsp">tsp</option><option value="unit">unit / piece</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-row split-3">
+              <div class="form-group">
+                <label for="barcode-preview-serving-grams">1 piece/serving weight (g)</label>
+                <input type="number" id="barcode-preview-serving-grams" min="0" step="0.1" placeholder="Optional">
+              </div>
+              <div class="form-group">
+                <label for="barcode-preview-density">Density (g/mL)</label>
+                <input type="number" id="barcode-preview-density" min="0" step="0.01" placeholder="Optional">
               </div>
               <div class="form-group">
                 <label>Calculated Calories</label>
                 <div id="barcode-calculated-cal" class="preview-cal-display">0 kcal</div>
               </div>
             </div>
+            <p class="section-desc">Fractions are supported. Volume uses item density when available, otherwise a 1:1 g/mL fallback. Set a piece weight or density to override the estimate.</p>
             <div class="preview-macros-row">
               <span id="barcode-preview-protein">Protein: 0g</span>
               <span id="barcode-preview-carbs">Carbs: 0g</span>
@@ -734,9 +769,36 @@
                 <input type="number" id="food-calories" min="0" placeholder="180" required>
               </div>
               <div class="form-group">
-                <label for="food-grams">Serving Size (g/ml optional)</label>
+                <label for="food-grams">Weight for this entry (g, optional)</label>
                 <input type="number" id="food-grams" min="0" placeholder="200">
               </div>
+            </div>
+
+            <div class="form-row split-2">
+              <div class="form-group">
+                <label for="food-quantity">Quantity</label>
+                <input type="text" id="food-quantity" inputmode="decimal" value="1">
+              </div>
+              <div class="form-group">
+                <label for="food-unit">Unit</label>
+                <select id="food-unit">
+                  <option value="g">g</option><option value="mL">mL</option><option value="cup">cup</option>
+                  <option value="tbsp">tbsp</option><option value="tsp">tsp</option><option value="unit">unit / piece</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-row split-2">
+              <div class="form-group">
+                <label for="food-serving-grams">1 piece/serving weight (g, optional)</label>
+                <input type="number" id="food-serving-grams" min="0" step="0.1" placeholder="Used for unit estimates">
+              </div>
+              <div class="form-group">
+                <label for="food-density">Density (g/mL, optional)</label>
+                <input type="number" id="food-density" min="0" step="0.01" placeholder="Volume conversion override">
+              </div>
+            </div>
+            <div class="form-group">
+              <p class="section-desc">Enter macros for the full quantity above. Manual macro totals are saved as entered.</p>
             </div>
 
             <div class="form-row split-3">
@@ -794,6 +856,11 @@
             <input type="number" id="meal-builder-servings" min="1" step="0.5" value="1" required>
           </div>
 
+          <div class="form-group">
+            <label for="meal-builder-serving-grams">Weight per serving (g, optional)</label>
+            <input type="number" id="meal-builder-serving-grams" min="0" step="0.1" placeholder="Uses ingredient weights when available">
+          </div>
+
           <div class="builder-ingredients-section">
             <div class="ingredients-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
               <h3 style="font-size: 0.95rem;">Ingredients</h3>
@@ -820,6 +887,44 @@
           <div class="modal-actions">
             <button type="button" id="cancel-custom-meal-modal-btn" class="btn btn-outline btn-full">Cancel</button>
             <button type="submit" class="btn btn-primary btn-full">Save Custom Meal</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- MODAL: Log Custom Meal -->
+    <div id="custom-meal-log-modal" class="modal-overlay hidden">
+      <div class="modal-card card">
+        <div class="modal-header">
+          <h2 id="custom-meal-log-title">Log Custom Meal</h2>
+          <button id="close-custom-meal-log-btn" type="button" class="btn btn-icon btn-ghost">&times;</button>
+        </div>
+        <form id="custom-meal-log-form" class="form-grid">
+          <div class="form-row split-2">
+            <div class="form-group">
+              <label for="custom-meal-log-quantity">Quantity</label>
+              <input type="text" id="custom-meal-log-quantity" inputmode="decimal" value="1" required>
+            </div>
+            <div class="form-group">
+              <label for="custom-meal-log-unit">Unit</label>
+              <select id="custom-meal-log-unit">
+                <option value="unit">unit / serving</option><option value="g">g</option><option value="mL">mL</option>
+                <option value="cup">cup</option><option value="tbsp">tbsp</option><option value="tsp">tsp</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="custom-meal-log-serving-grams">1 serving weight (g, optional)</label>
+            <input type="number" id="custom-meal-log-serving-grams" min="0" step="0.1">
+            <p class="section-desc">For g and volume units, this scales the meal's per-serving macros by weight. Unit/serving counts use the saved serving macros directly.</p>
+          </div>
+          <div class="form-group">
+            <label for="custom-meal-log-density">Density (g/mL, optional)</label>
+            <input type="number" id="custom-meal-log-density" min="0" step="0.01" placeholder="Volume conversion override">
+          </div>
+          <div class="modal-actions">
+            <button type="button" id="cancel-custom-meal-log-btn" class="btn btn-outline btn-full">Cancel</button>
+            <button type="submit" class="btn btn-primary btn-full">Log Meal</button>
           </div>
         </form>
       </div>
@@ -854,10 +959,35 @@
               <input type="number" id="repeat-calories" min="0" placeholder="140" required>
             </div>
             <div class="form-group">
-              <label for="repeat-grams">Serving Size (g/ml optional)</label>
+              <label for="repeat-grams">Weight for this entry (g, optional)</label>
               <input type="number" id="repeat-grams" min="0" placeholder="30">
             </div>
           </div>
+
+          <div class="form-row split-2">
+            <div class="form-group">
+              <label for="repeat-quantity">Quantity</label>
+              <input type="text" id="repeat-quantity" inputmode="decimal" value="1">
+            </div>
+            <div class="form-group">
+              <label for="repeat-unit">Unit</label>
+              <select id="repeat-unit">
+                <option value="g">g</option><option value="mL">mL</option><option value="cup">cup</option>
+                <option value="tbsp">tbsp</option><option value="tsp">tsp</option><option value="unit">unit / piece</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row split-2">
+            <div class="form-group">
+              <label for="repeat-serving-grams">1 piece/serving weight (g, optional)</label>
+              <input type="number" id="repeat-serving-grams" min="0" step="0.1" placeholder="Used for unit estimates">
+            </div>
+            <div class="form-group">
+              <label for="repeat-density">Density (g/mL, optional)</label>
+              <input type="number" id="repeat-density" min="0" step="0.01" placeholder="Volume conversion override">
+            </div>
+          </div>
+          <p class="section-desc">Macros are saved as the totals for this repeat amount; quantity and unit are carried into each day's log.</p>
 
           <div class="form-row split-3">
             <div class="form-group">

@@ -53,6 +53,8 @@ let addFoodModalMode = 'dailyLog'; // 'dailyLog' | 'mealBuilder'
 let selectedSearchItem = null;
 let selectedBarcodeItem = null;
 let currentMealIngredients = [];
+let currentEditingFoodEntryId = null;
+let currentCustomMealToLog = null;
 
 // Scanner state
 let html5QrCodeInstance = null;
@@ -252,6 +254,11 @@ function checkAndInitializeDateRepeats(dateStr) {
           carbs: Number(rep.carbs) || 0,
           fat: Number(rep.fat) || 0,
           grams: Number(rep.grams) || 0,
+          gramsOverride: Boolean(rep.gramsOverride),
+          quantityInput: rep.quantityInput || '',
+          unit: rep.unit || '',
+          unitGramWeight: Number(rep.unitGramWeight) || null,
+          densityGPerMl: Number(rep.densityGPerMl) || null,
           isRepeat: true
         });
       });
@@ -526,6 +533,87 @@ function renderDateDisplay() {
   }
 }
 
+function parseFoodQuantity(input) {
+  const value = String(input || '').trim();
+  const numberPattern = '(?:\\d+(?:\\.\\d*)?|\\.\\d+)';
+  let quantity = null;
+  let match = value.match(new RegExp(`^(${numberPattern})$`));
+
+  if (match) {
+    quantity = Number(match[1]);
+  } else {
+    match = value.match(new RegExp(`^(${numberPattern})\\s+(${numberPattern})\\/(${numberPattern})$`));
+    if (match) {
+      const denominator = Number(match[3]);
+      if (denominator > 0) quantity = Number(match[1]) + Number(match[2]) / denominator;
+    } else {
+      match = value.match(new RegExp(`^(${numberPattern})\\/(${numberPattern})$`));
+      if (match) {
+        const denominator = Number(match[2]);
+        if (denominator > 0) quantity = Number(match[1]) / denominator;
+      }
+    }
+  }
+
+  return Number.isFinite(quantity) && quantity > 0 ? quantity : null;
+}
+
+function calculateFoodAmount(quantityInput, unit, servingGrams, densityGPerMl = 1) {
+  const quantity = parseFoodQuantity(quantityInput);
+  if (!quantity) return null;
+
+  const savedServingGrams = Number(servingGrams);
+  const density = Number(densityGPerMl);
+  const effectiveDensity = Number.isFinite(density) && density > 0 ? density : 1;
+  let grams;
+
+  switch (unit) {
+    case 'mL':
+      grams = quantity * effectiveDensity;
+      break;
+    case 'cup':
+      grams = quantity * 240 * effectiveDensity;
+      break;
+    case 'tbsp':
+      grams = quantity * 15 * effectiveDensity;
+      break;
+    case 'tsp':
+      grams = quantity * 5 * effectiveDensity;
+      break;
+    case 'unit':
+      grams = quantity * (Number.isFinite(savedServingGrams) && savedServingGrams > 0 ? savedServingGrams : 100);
+      break;
+    case 'g':
+    default:
+      grams = quantity;
+      break;
+  }
+
+  if (!Number.isFinite(grams) || grams <= 0) return null;
+  return { quantity, grams, factor: grams / 100 };
+}
+
+function positiveFoodNumber(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : null;
+}
+
+function foodAmountLabel(item) {
+  if (item.quantityInput && item.unit) {
+    const unitLabel = item.unit === 'unit' ? 'unit' : item.unit;
+    return `${item.quantityInput} ${unitLabel}`;
+  }
+  return item.grams ? `${item.grams}g` : '';
+}
+
+function foodDisplayName(item) {
+  if (item.quantityInput && item.unit === 'unit') {
+    return `${item.quantityInput} ${item.name}`;
+  }
+  const amount = foodAmountLabel(item);
+  return amount ? `${item.name} (${amount})` : item.name;
+}
+
 function renderDashboard() {
   const logs = appData.logs[currentDateStr] || [];
   const targets = appData.targets;
@@ -614,8 +702,7 @@ function renderMealLists() {
       li.innerHTML = `
         <div class="food-details">
           <div class="food-main">
-            <span>${escapeHtml(item.name)}</span>
-            ${item.grams ? `<span class="food-grams">(${item.grams}g)</span>` : ''}
+            <span>${escapeHtml(foodDisplayName(item))}</span>
           </div>
           <div class="food-sub">
             <span>P: ${item.protein}g</span>
@@ -625,6 +712,7 @@ function renderMealLists() {
         </div>
         <div class="food-right">
           <span class="food-cal">${Math.round(item.calories)} kcal</span>
+          <button type="button" class="btn btn-xs btn-outline food-edit-btn" data-id="${item.id}" aria-label="Edit food entry">Edit</button>
           <button class="delete-btn" data-id="${item.id}" aria-label="Delete item">
             <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none">
               <polyline points="3 6 5 6 21 6"></polyline>
@@ -638,6 +726,7 @@ function renderMealLists() {
       li.querySelector('.delete-btn').addEventListener('click', () => {
         deleteFoodEntry(item.id);
       });
+      li.querySelector('.food-edit-btn').addEventListener('click', () => editFoodEntry(item.id));
 
       listEl.appendChild(li);
     });
@@ -666,7 +755,7 @@ function renderRepeatsList() {
     row.innerHTML = `
       <div class="repeat-info">
         <span class="repeat-name">${escapeHtml(rep.name)} (${rep.mealSlot || 'Snacks'})</span>
-        <span class="repeat-meta">${rep.calories} kcal | P: ${rep.protein}g C: ${rep.carbs}g F: ${rep.fat}g ${rep.grams ? `| ${rep.grams}g` : ''}</span>
+        <span class="repeat-meta">${rep.calories} kcal | P: ${rep.protein}g C: ${rep.carbs}g F: ${rep.fat}g ${foodAmountLabel(rep) ? `| ${escapeHtml(foodAmountLabel(rep))}` : (rep.grams ? `| ${rep.grams}g` : '')}</span>
       </div>
       <button class="delete-btn" data-id="${rep.id}" aria-label="Delete repeat template">
         <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none">
@@ -788,6 +877,26 @@ function deleteFoodEntry(id) {
   showToast('Entry removed');
 }
 
+function editFoodEntry(id) {
+  const item = (appData.logs[currentDateStr] || []).find(entry => entry.id === id);
+  if (!item) return;
+
+  openAddFoodModal('dailyLog', item.mealSlot || 'Snacks');
+  currentEditingFoodEntryId = id;
+  document.getElementById('food-name').value = item.name;
+  document.getElementById('food-calories').value = item.calories;
+  document.getElementById('food-grams').value = item.gramsOverride || !item.quantityInput ? (item.grams || '') : '';
+  document.getElementById('food-protein').value = item.protein;
+  document.getElementById('food-carbs').value = item.carbs;
+  document.getElementById('food-fat').value = item.fat;
+  document.getElementById('food-quantity').value = item.quantityInput || (item.grams ? String(item.grams) : '1');
+  document.getElementById('food-unit').value = item.unit || 'g';
+  document.getElementById('food-serving-grams').value = item.unitGramWeight || '';
+  document.getElementById('food-density').value = item.densityGPerMl || '';
+  document.getElementById('food-form-submit-btn').textContent = 'Save Changes';
+  switchModalTab('manual-tab');
+}
+
 function deleteRepeatTemplate(id) {
   appData.repeats = appData.repeats.filter(rep => rep.id !== id);
   saveData();
@@ -806,37 +915,13 @@ function logCustomMeal(mealId) {
   const meal = appData.customMeals.find(m => m.id === mealId);
   if (!meal) return;
 
-  const targetMealSlot = document.getElementById('food-meal-slot').value || 'Snacks';
-  const inputServings = prompt(`How many servings of "${meal.name}" to log?`, '1.0');
-  if (!inputServings) return;
-
-  const servingsToLog = parseFloat(inputServings);
-  if (isNaN(servingsToLog) || servingsToLog <= 0) {
-    showToast('Invalid serving amount');
-    return;
-  }
-
-  if (!appData.logs[currentDateStr]) {
-    appData.logs[currentDateStr] = [];
-  }
-
-  const logEntry = {
-    id: 'food_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
-    name: `${meal.name} (${servingsToLog} serv)`,
-    mealSlot: targetMealSlot,
-    calories: Math.round(meal.perServingCal * servingsToLog),
-    protein: Math.round(meal.perServingProtein * servingsToLog * 10) / 10,
-    carbs: Math.round(meal.perServingCarbs * servingsToLog * 10) / 10,
-    fat: Math.round(meal.perServingFat * servingsToLog * 10) / 10,
-    grams: null
-  };
-
-  appData.logs[currentDateStr].push(logEntry);
-  saveData();
-  renderAll();
-  document.getElementById('add-food-modal').classList.add('hidden');
-  stopBarcodeScanner();
-  showToast(`Logged ${servingsToLog} serv of ${meal.name}`);
+  currentCustomMealToLog = meal;
+  document.getElementById('custom-meal-log-title').textContent = `Log ${meal.name}`;
+  document.getElementById('custom-meal-log-quantity').value = '1';
+  document.getElementById('custom-meal-log-unit').value = 'unit';
+  document.getElementById('custom-meal-log-serving-grams').value = meal.servingGrams || '';
+  document.getElementById('custom-meal-log-density').value = meal.densityGPerMl || '';
+  document.getElementById('custom-meal-log-modal').classList.remove('hidden');
 }
 
 // --- Collapsible Sections ---
@@ -1190,6 +1275,7 @@ function setupBackupHandlers() {
 // --- Modals & Sub-tabs Setup ---
 function openAddFoodModal(mode = 'dailyLog', mealSlot = 'Snacks') {
   addFoodModalMode = mode;
+  currentEditingFoodEntryId = null;
   document.getElementById('food-meal-slot').value = mealSlot;
 
   const titleEl = document.getElementById('food-modal-title');
@@ -1213,6 +1299,11 @@ function openAddFoodModal(mode = 'dailyLog', mealSlot = 'Snacks') {
   }
 
   document.getElementById('food-form').reset();
+  document.getElementById('food-form-submit-btn').textContent = mode === 'mealBuilder' ? 'Add Ingredient to Recipe' : 'Add Entry';
+  document.getElementById('search-item-preview').classList.add('hidden');
+  document.getElementById('barcode-item-preview').classList.add('hidden');
+  selectedSearchItem = null;
+  selectedBarcodeItem = null;
   switchModalTab('search-tab');
   document.getElementById('add-food-modal').classList.remove('hidden');
 }
@@ -1235,6 +1326,8 @@ function setupModals() {
   const closeFoodModal = () => {
     addFoodModal.classList.add('hidden');
     stopBarcodeScanner();
+    currentEditingFoodEntryId = null;
+    document.getElementById('food-form-submit-btn').textContent = 'Add Entry';
   };
 
   document.getElementById('close-food-modal-btn').addEventListener('click', closeFoodModal);
@@ -1246,7 +1339,23 @@ function setupModals() {
     const mealSlot = document.getElementById('food-meal-slot').value || 'Snacks';
     const name = document.getElementById('food-name').value.trim();
     const calories = Number(document.getElementById('food-calories').value) || 0;
-    const grams = Number(document.getElementById('food-grams').value) || null;
+    const quantityInput = document.getElementById('food-quantity').value.trim();
+    const unit = document.getElementById('food-unit').value;
+    const unitGramWeight = positiveFoodNumber(document.getElementById('food-serving-grams').value);
+    const densityRaw = document.getElementById('food-density').value.trim();
+    const densityInput = densityRaw ? positiveFoodNumber(densityRaw) : null;
+    const editedFoodItem = currentEditingFoodEntryId
+      ? (appData.logs[currentDateStr] || []).find(item => item.id === currentEditingFoodEntryId)
+      : null;
+    const densityGPerMl = densityRaw ? densityInput : (editedFoodItem ? editedFoodItem.densityGPerMl : null);
+    const amount = calculateFoodAmount(quantityInput, unit, unitGramWeight, densityGPerMl);
+    if (!amount) {
+      showToast('Enter a valid quantity (decimal, fraction, or mixed fraction).');
+      return;
+    }
+    const gramsInput = positiveFoodNumber(document.getElementById('food-grams').value);
+    const gramsOverride = gramsInput !== null;
+    const grams = gramsOverride ? gramsInput : amount.grams;
     const protein = Number(document.getElementById('food-protein').value) || 0;
     const carbs = Number(document.getElementById('food-carbs').value) || 0;
     const fat = Number(document.getElementById('food-fat').value) || 0;
@@ -1259,9 +1368,14 @@ function setupModals() {
         name,
         calories,
         grams,
+        gramsOverride,
         protein,
         carbs,
-        fat
+        fat,
+        quantityInput,
+        unit,
+        unitGramWeight,
+        densityGPerMl
       });
       renderBuilderIngredientsList();
       closeFoodModal();
@@ -1272,22 +1386,32 @@ function setupModals() {
       }
 
       const newItem = {
-        id: 'food_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+        id: currentEditingFoodEntryId || ('food_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5)),
         name,
         mealSlot,
         calories,
         grams,
+        gramsOverride,
         protein,
         carbs,
         fat,
-        isRepeat: false
+        quantityInput,
+        unit,
+        unitGramWeight,
+        densityGPerMl: densityGPerMl || null
       };
 
-      appData.logs[currentDateStr].push(newItem);
+      if (currentEditingFoodEntryId) {
+        const index = appData.logs[currentDateStr].findIndex(item => item.id === currentEditingFoodEntryId);
+        if (index >= 0) appData.logs[currentDateStr][index] = { ...appData.logs[currentDateStr][index], ...newItem };
+        currentEditingFoodEntryId = null;
+      } else {
+        appData.logs[currentDateStr].push({ ...newItem, isRepeat: false });
+      }
       saveData();
       renderAll();
       closeFoodModal();
-      showToast(`Logged ${name} to ${mealSlot}`);
+      showToast(`Saved ${name} to ${mealSlot}`);
     }
   });
 
@@ -1311,7 +1435,17 @@ function setupModals() {
     const name = document.getElementById('repeat-name').value.trim();
     const mealSlot = document.getElementById('repeat-meal-slot').value;
     const calories = Number(document.getElementById('repeat-calories').value) || 0;
-    const grams = Number(document.getElementById('repeat-grams').value) || null;
+    const grams = positiveFoodNumber(document.getElementById('repeat-grams').value);
+    const quantityInput = document.getElementById('repeat-quantity').value.trim();
+    const unit = document.getElementById('repeat-unit').value;
+    const unitGramWeight = positiveFoodNumber(document.getElementById('repeat-serving-grams').value);
+    const densityGPerMl = positiveFoodNumber(document.getElementById('repeat-density').value);
+    const amount = calculateFoodAmount(quantityInput, unit, unitGramWeight, densityGPerMl);
+    if (!amount) {
+      showToast('Enter a valid quantity (decimal, fraction, or mixed fraction).');
+      return;
+    }
+    const gramsOverride = grams !== null;
     const protein = Number(document.getElementById('repeat-protein').value) || 0;
     const carbs = Number(document.getElementById('repeat-carbs').value) || 0;
     const fat = Number(document.getElementById('repeat-fat').value) || 0;
@@ -1323,10 +1457,15 @@ function setupModals() {
       name,
       mealSlot,
       calories,
-      grams,
+      grams: gramsOverride ? grams : amount.grams,
+      gramsOverride,
       protein,
       carbs,
-      fat
+      fat,
+      quantityInput,
+      unit,
+      unitGramWeight,
+      densityGPerMl
     };
 
     if (!appData.repeats) appData.repeats = [];
@@ -1370,7 +1509,10 @@ function setupFoodSearch() {
   const searchStatusMsg = document.getElementById('search-status-msg');
   const searchResultsList = document.getElementById('search-results-list');
   const previewCard = document.getElementById('search-item-preview');
-  const previewGramsInput = document.getElementById('preview-item-grams');
+  const previewQuantityInput = document.getElementById('preview-item-quantity');
+  const previewUnitInput = document.getElementById('preview-item-unit');
+  const previewServingGramsInput = document.getElementById('preview-item-serving-grams');
+  const previewDensityInput = document.getElementById('preview-item-density');
   const logSearchBtn = document.getElementById('log-search-item-btn');
 
   searchForm.addEventListener('submit', async (e) => {
@@ -1396,12 +1538,25 @@ function setupFoodSearch() {
     }
   });
 
-  previewGramsInput.addEventListener('input', updateSearchPreviewCalculations);
+  [previewQuantityInput, previewUnitInput, previewServingGramsInput, previewDensityInput].forEach(input => {
+    input.addEventListener('input', updateSearchPreviewCalculations);
+    input.addEventListener('change', updateSearchPreviewCalculations);
+  });
 
   logSearchBtn.addEventListener('click', () => {
     if (!selectedSearchItem) return;
-    const grams = parseFloat(previewGramsInput.value) || 100;
-    const factor = grams / 100;
+    const quantityInput = previewQuantityInput.value.trim();
+    const unit = previewUnitInput.value;
+    const unitGramWeight = positiveFoodNumber(previewServingGramsInput.value) || selectedSearchItem.servingGrams || null;
+    const densityRaw = previewDensityInput.value.trim();
+    const densityGPerMl = densityRaw ? positiveFoodNumber(densityRaw) : selectedSearchItem.densityGPerMl || null;
+    const amount = calculateFoodAmount(quantityInput, unit, unitGramWeight, densityGPerMl);
+    if (!amount) {
+      showToast('Enter a valid quantity (decimal, fraction, or mixed fraction).');
+      return;
+    }
+    const grams = amount.grams;
+    const factor = amount.factor;
 
     const cal = Math.round(selectedSearchItem.cal100g * factor);
     const p = Math.round(selectedSearchItem.protein100g * factor * 10) / 10;
@@ -1415,9 +1570,14 @@ function setupFoodSearch() {
         name: displayName,
         calories: cal,
         grams,
+        gramsOverride: false,
         protein: p,
         carbs: c,
-        fat: f
+        fat: f,
+        quantityInput,
+        unit,
+        unitGramWeight,
+        densityGPerMl
       });
       renderBuilderIngredientsList();
       document.getElementById('add-food-modal').classList.add('hidden');
@@ -1434,18 +1594,45 @@ function setupFoodSearch() {
         mealSlot,
         calories: cal,
         grams,
+        gramsOverride: false,
         protein: p,
         carbs: c,
         fat: f,
+        quantityInput,
+        unit,
+        unitGramWeight,
+        densityGPerMl,
         isRepeat: false
       });
 
       saveData();
       renderAll();
       document.getElementById('add-food-modal').classList.add('hidden');
-      showToast(`Logged ${selectedSearchItem.name} (${grams}g)`);
+      showToast(`Logged ${selectedSearchItem.name} (${quantityInput} ${unit})`);
     }
   });
+}
+
+function setFoodPreviewDefaults(prefix, item) {
+  document.getElementById(`${prefix}-quantity`).value = '100';
+  document.getElementById(`${prefix}-unit`).value = 'g';
+  document.getElementById(`${prefix}-serving-grams`).value = positiveFoodNumber(item.servingGrams) || '';
+  document.getElementById(`${prefix}-density`).value = positiveFoodNumber(item.densityGPerMl) || '';
+}
+
+function getFoodPreviewAmount(prefix, item) {
+  const quantityInput = document.getElementById(`${prefix}-quantity`).value.trim();
+  const unit = document.getElementById(`${prefix}-unit`).value;
+  const unitGramWeight = positiveFoodNumber(document.getElementById(`${prefix}-serving-grams`).value) || item.servingGrams || null;
+  const densityRaw = document.getElementById(`${prefix}-density`).value.trim();
+  const densityGPerMl = densityRaw ? positiveFoodNumber(densityRaw) : item.densityGPerMl || null;
+  const amount = calculateFoodAmount(quantityInput, unit, unitGramWeight, densityGPerMl);
+  return amount ? { ...amount, quantityInput, unit, unitGramWeight, densityGPerMl } : null;
+}
+
+function parseServingGrams(servingText) {
+  const match = String(servingText || '').match(/(\d+(?:\.\d+)?)\s*g\b/i);
+  return match ? Number(match[1]) : null;
 }
 
 async function performOFFSearch(query) {
@@ -1514,6 +1701,8 @@ async function performOFFSearch(query) {
     const protein100g = Number(nut['proteins_100g'] || nut['proteins_value'] || nut['proteins'] || 0) || 0;
     const carbs100g = Number(nut['carbohydrates_100g'] || nut['carbohydrates_value'] || nut['carbohydrates'] || 0) || 0;
     const fat100g = Number(nut['fat_100g'] || nut['fat_value'] || nut['fat'] || 0) || 0;
+    const servingGrams = parseServingGrams(prod.serving_size) || null;
+    const densityGPerMl = Number.parseFloat(prod.density || nut.density || nut.density_value || nut['density_value']) || null;
 
     const itemEl = document.createElement('div');
     itemEl.className = 'api-result-item';
@@ -1534,11 +1723,14 @@ async function performOFFSearch(query) {
         cal100g,
         protein100g,
         carbs100g,
-        fat100g
+        fat100g,
+        servingGrams,
+        densityGPerMl
       };
 
       document.getElementById('preview-item-title').textContent = name;
       document.getElementById('preview-item-source-badge').textContent = 'OFF';
+      setFoodPreviewDefaults('preview-item', selectedSearchItem);
       document.getElementById('search-item-preview').classList.remove('hidden');
       updateSearchPreviewCalculations();
     });
@@ -1575,6 +1767,7 @@ async function performUSDASearch(query) {
     let protein100g = 0;
     let carbs100g = 0;
     let fat100g = 0;
+    const servingGrams = (food.foodPortions || []).map(portion => Number(portion.gramWeight)).find(weight => Number.isFinite(weight) && weight > 0) || null;
 
     if (food.foodNutrients) {
       food.foodNutrients.forEach(n => {
@@ -1611,11 +1804,14 @@ async function performUSDASearch(query) {
         cal100g,
         protein100g,
         carbs100g,
-        fat100g
+        fat100g,
+        servingGrams,
+        densityGPerMl: null
       };
 
       document.getElementById('preview-item-title').textContent = name;
       document.getElementById('preview-item-source-badge').textContent = 'USDA';
+      setFoodPreviewDefaults('preview-item', selectedSearchItem);
       document.getElementById('search-item-preview').classList.remove('hidden');
       updateSearchPreviewCalculations();
     });
@@ -1626,9 +1822,15 @@ async function performUSDASearch(query) {
 
 function updateSearchPreviewCalculations() {
   if (!selectedSearchItem) return;
-  const gramsInput = document.getElementById('preview-item-grams');
-  const grams = parseFloat(gramsInput.value) || 100;
-  const factor = grams / 100;
+  const amount = getFoodPreviewAmount('preview-item', selectedSearchItem);
+  if (!amount) {
+    document.getElementById('preview-calculated-cal').textContent = 'Enter a valid quantity';
+    document.getElementById('preview-protein').textContent = 'Protein: --';
+    document.getElementById('preview-carbs').textContent = 'Carbs: --';
+    document.getElementById('preview-fat').textContent = 'Fat: --';
+    return;
+  }
+  const factor = amount.factor;
 
   const cal = Math.round(selectedSearchItem.cal100g * factor);
   const p = (selectedSearchItem.protein100g * factor).toFixed(1);
@@ -1647,7 +1849,10 @@ function setupBarcodeScanner() {
   const stopCameraBtn = document.getElementById('stop-camera-btn');
   const manualBarcodeForm = document.getElementById('manual-barcode-form');
   const barcodeInput = document.getElementById('manual-barcode-input');
-  const barcodePreviewGrams = document.getElementById('barcode-preview-grams');
+  const barcodePreviewQuantity = document.getElementById('barcode-preview-quantity');
+  const barcodePreviewUnit = document.getElementById('barcode-preview-unit');
+  const barcodePreviewServingGrams = document.getElementById('barcode-preview-serving-grams');
+  const barcodePreviewDensity = document.getElementById('barcode-preview-density');
   const logBarcodeBtn = document.getElementById('log-barcode-item-btn');
 
   startCameraBtn.addEventListener('click', () => {
@@ -1666,12 +1871,19 @@ function setupBarcodeScanner() {
     }
   });
 
-  barcodePreviewGrams.addEventListener('input', updateBarcodePreviewCalculations);
+  [barcodePreviewQuantity, barcodePreviewUnit, barcodePreviewServingGrams, barcodePreviewDensity].forEach(input => {
+    input.addEventListener('input', updateBarcodePreviewCalculations);
+    input.addEventListener('change', updateBarcodePreviewCalculations);
+  });
 
   logBarcodeBtn.addEventListener('click', () => {
     if (!selectedBarcodeItem) return;
-    const grams = parseFloat(barcodePreviewGrams.value) || 100;
-    const factor = grams / 100;
+    const amount = getFoodPreviewAmount('barcode-preview', selectedBarcodeItem);
+    if (!amount) {
+      showToast('Enter a valid quantity (decimal, fraction, or mixed fraction).');
+      return;
+    }
+    const { grams, factor, quantityInput, unit, unitGramWeight, densityGPerMl } = amount;
 
     const cal = Math.round(selectedBarcodeItem.cal100g * factor);
     const p = Math.round(selectedBarcodeItem.protein100g * factor * 10) / 10;
@@ -1684,9 +1896,14 @@ function setupBarcodeScanner() {
         name: selectedBarcodeItem.name,
         calories: cal,
         grams,
+        gramsOverride: false,
         protein: p,
         carbs: c,
-        fat: f
+        fat: f,
+        quantityInput,
+        unit,
+        unitGramWeight,
+        densityGPerMl
       });
       renderBuilderIngredientsList();
       document.getElementById('add-food-modal').classList.add('hidden');
@@ -1705,9 +1922,14 @@ function setupBarcodeScanner() {
         mealSlot,
         calories: cal,
         grams,
+        gramsOverride: false,
         protein: p,
         carbs: c,
         fat: f,
+        quantityInput,
+        unit,
+        unitGramWeight,
+        densityGPerMl,
         isRepeat: false
       });
 
@@ -1715,7 +1937,7 @@ function setupBarcodeScanner() {
       renderAll();
       document.getElementById('add-food-modal').classList.add('hidden');
       stopBarcodeScanner();
-      showToast(`Logged ${selectedBarcodeItem.name} (${grams}g)`);
+      showToast(`Logged ${selectedBarcodeItem.name} (${quantityInput} ${unit})`);
     }
   });
 }
@@ -1812,16 +2034,21 @@ async function lookupBarcode(barcode) {
     const protein100g = Number(nut['proteins_100g'] || nut['proteins_value']) || 0;
     const carbs100g = Number(nut['carbohydrates_100g'] || nut['carbohydrates_value']) || 0;
     const fat100g = Number(nut['fat_100g'] || nut['fat_value']) || 0;
+    const servingGrams = parseServingGrams(prod.serving_size) || null;
+    const densityGPerMl = Number.parseFloat(prod.density || nut.density || nut.density_value || nut['density_value']) || null;
 
     selectedBarcodeItem = {
       name: `${name} (${brand})`,
       cal100g,
       protein100g,
       carbs100g,
-      fat100g
+      fat100g,
+      servingGrams,
+      densityGPerMl
     };
 
     document.getElementById('barcode-preview-title').textContent = selectedBarcodeItem.name;
+    setFoodPreviewDefaults('barcode-preview', selectedBarcodeItem);
     statusMsg.textContent = 'Product found!';
     previewCard.classList.remove('hidden');
     updateBarcodePreviewCalculations();
@@ -1833,9 +2060,15 @@ async function lookupBarcode(barcode) {
 
 function updateBarcodePreviewCalculations() {
   if (!selectedBarcodeItem) return;
-  const gramsInput = document.getElementById('barcode-preview-grams');
-  const grams = parseFloat(gramsInput.value) || 100;
-  const factor = grams / 100;
+  const amount = getFoodPreviewAmount('barcode-preview', selectedBarcodeItem);
+  if (!amount) {
+    document.getElementById('barcode-calculated-cal').textContent = 'Enter a valid quantity';
+    document.getElementById('barcode-preview-protein').textContent = 'Protein: --';
+    document.getElementById('barcode-preview-carbs').textContent = 'Carbs: --';
+    document.getElementById('barcode-preview-fat').textContent = 'Fat: --';
+    return;
+  }
+  const factor = amount.factor;
 
   const cal = Math.round(selectedBarcodeItem.cal100g * factor);
   const p = (selectedBarcodeItem.protein100g * factor).toFixed(1);
@@ -1853,12 +2086,15 @@ function setupCustomMealBuilder() {
   const customMealModal = document.getElementById('custom-meal-modal');
   const customMealForm = document.getElementById('custom-meal-form');
   const servingsInput = document.getElementById('meal-builder-servings');
+  const customMealLogModal = document.getElementById('custom-meal-log-modal');
+  const customMealLogForm = document.getElementById('custom-meal-log-form');
 
   // Open Custom Meal Modal from Nutrition tab button or Modal tab button
   const openCustomMealModal = () => {
     currentMealIngredients = [];
     customMealForm.reset();
     servingsInput.value = 1;
+    document.getElementById('meal-builder-serving-grams').value = '';
     renderBuilderIngredientsList();
     customMealModal.classList.remove('hidden');
   };
@@ -1876,6 +2112,57 @@ function setupCustomMealBuilder() {
   });
   document.getElementById('cancel-custom-meal-modal-btn').addEventListener('click', () => {
     customMealModal.classList.add('hidden');
+  });
+
+  const closeCustomMealLogModal = () => {
+    customMealLogModal.classList.add('hidden');
+    currentCustomMealToLog = null;
+  };
+  document.getElementById('close-custom-meal-log-btn').addEventListener('click', closeCustomMealLogModal);
+  document.getElementById('cancel-custom-meal-log-btn').addEventListener('click', closeCustomMealLogModal);
+
+  customMealLogForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const meal = currentCustomMealToLog;
+    if (!meal) return;
+
+    const quantityInput = document.getElementById('custom-meal-log-quantity').value.trim();
+    const unit = document.getElementById('custom-meal-log-unit').value;
+    const unitGramWeight = positiveFoodNumber(document.getElementById('custom-meal-log-serving-grams').value) || meal.servingGrams || null;
+    const densityRaw = document.getElementById('custom-meal-log-density').value.trim();
+    const densityGPerMl = densityRaw ? positiveFoodNumber(densityRaw) : meal.densityGPerMl || null;
+    const amount = calculateFoodAmount(quantityInput, unit, unitGramWeight, densityGPerMl);
+    if (!amount) {
+      showToast('Enter a valid quantity (decimal, fraction, or mixed fraction).');
+      return;
+    }
+
+    const factor = unit === 'unit'
+      ? amount.quantity
+      : amount.grams / (Number(unitGramWeight) > 0 ? Number(unitGramWeight) : 100);
+    const targetMealSlot = document.getElementById('food-meal-slot').value || 'Snacks';
+    if (!appData.logs[currentDateStr]) appData.logs[currentDateStr] = [];
+    appData.logs[currentDateStr].push({
+      id: 'food_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+      name: meal.name,
+      mealSlot: targetMealSlot,
+      calories: Math.round(meal.perServingCal * factor),
+      protein: Math.round(meal.perServingProtein * factor * 10) / 10,
+      carbs: Math.round(meal.perServingCarbs * factor * 10) / 10,
+      fat: Math.round(meal.perServingFat * factor * 10) / 10,
+      grams: amount.grams,
+      gramsOverride: false,
+      quantityInput,
+      unit,
+      unitGramWeight,
+      densityGPerMl
+    });
+
+    saveData();
+    renderAll();
+    closeCustomMealLogModal();
+    document.getElementById('add-food-modal').classList.add('hidden');
+    showToast(`Logged ${quantityInput} ${unit} of ${meal.name}`);
   });
 
   // Servings change listener
@@ -1902,17 +2189,21 @@ function setupCustomMealBuilder() {
     }
 
     let batchCal = 0, batchP = 0, batchC = 0, batchF = 0;
+    let batchGrams = 0;
     currentMealIngredients.forEach(ing => {
       batchCal += ing.calories;
       batchP += ing.protein;
       batchC += ing.carbs;
       batchF += ing.fat;
+      batchGrams += Number(ing.grams) || 0;
     });
+    const explicitServingGrams = Number(document.getElementById('meal-builder-serving-grams').value) || null;
 
     const newMeal = {
       id: 'meal_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
       name,
       servings,
+      servingGrams: explicitServingGrams || (batchGrams > 0 ? batchGrams / servings : null),
       ingredients: [...currentMealIngredients],
       batchCal: Math.round(batchCal),
       batchProtein: Math.round(batchP * 10) / 10,
@@ -1944,8 +2235,7 @@ function renderBuilderIngredientsList() {
     li.innerHTML = `
       <div class="food-details">
         <div class="food-main">
-          <span>${escapeHtml(ing.name)}</span>
-          ${ing.grams ? `<span class="food-grams">(${ing.grams}g)</span>` : ''}
+          <span>${escapeHtml(foodDisplayName(ing))}</span>
         </div>
         <div class="food-sub">
           <span>P: ${ing.protein}g</span>
@@ -3469,8 +3759,8 @@ function showDayLog(dateKey) {
         ${dayLogs.map(item => `
           <div class="food-item" style="padding: 8px 10px; font-size: 0.82rem;">
             <div class="food-details">
-              <span class="food-main">${escapeHtml(item.name)} <span class="badge" style="font-size: 0.7rem; padding: 1px 5px;">${item.mealSlot || 'Food'}</span></span>
-              <span class="food-sub">P: ${item.protein}g • C: ${item.carbs}g • F: ${item.fat}g ${item.grams ? `• ${item.grams}g` : ''}</span>
+              <span class="food-main">${escapeHtml(foodDisplayName(item))} <span class="badge" style="font-size: 0.7rem; padding: 1px 5px;">${item.mealSlot || 'Food'}</span></span>
+              <span class="food-sub">P: ${item.protein}g • C: ${item.carbs}g • F: ${item.fat}g</span>
             </div>
             <span class="food-cal">${Math.round(item.calories)} kcal</span>
           </div>

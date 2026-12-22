@@ -517,6 +517,11 @@ body {
   gap: 10px;
 }
 
+.food-edit-btn {
+  padding: 4px 8px;
+  min-height: 28px;
+}
+
 .food-cal {
   font-weight: 700;
   font-size: 0.9rem;
