@@ -1329,11 +1329,40 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
 }
 
 .calendar-header h3 {
   font-size: 1rem;
   font-weight: 700;
+  flex: 1;
+  text-align: center;
+}
+
+.cycle-editor-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--card-border);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.cycle-editor-panel .section-desc {
+  margin: 0;
+}
+
+.cycle-pattern-summary {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.cycle-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .calendar-weekdays {
@@ -1382,11 +1411,26 @@ body {
   background: rgba(255, 255, 255, 0.04);
 }
 
+.calendar-day.scheduled-workout-day {
+  background: rgba(16, 185, 129, 0.07);
+  border-color: rgba(16, 185, 129, 0.22);
+}
+
 .calendar-day.workout-day {
   background: rgba(16, 185, 129, 0.12);
   border-color: rgba(16, 185, 129, 0.4);
   color: var(--text-main);
   font-weight: 700;
+}
+
+.calendar-day.cycle-draft-workout-day {
+  background: rgba(16, 185, 129, 0.2);
+  border: 2px solid rgba(16, 185, 129, 0.85);
+}
+
+.calendar-day.cycle-draft-rest-day {
+  background: rgba(148, 163, 184, 0.12);
+  border: 2px dashed rgba(148, 163, 184, 0.55);
 }
 
 .calendar-day.selected {
@@ -1412,12 +1456,26 @@ body {
   background: var(--primary);
 }
 
+.calendar-dot.schedule-workout-dot {
+  background: #10b981;
+}
+
+.calendar-dot.schedule-rest-dot {
+  background: rgba(148, 163, 184, 0.45);
+}
+
 .calendar-dot.nutrition-dot {
   background: #3b82f6;
 }
 
 .calendar-dot.push-pull-dot {
   background: #f59e0b;
+}
+
+.calendar-schedule-status {
+  margin: 10px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--card-border);
 }
 
 #selected-day-log {

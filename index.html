@@ -383,7 +383,18 @@
           <div class="calendar-header">
             <button id="prev-month-btn" class="btn btn-icon btn-xs" aria-label="Previous Month">&lt;</button>
             <h3 id="calendar-month-year">December 2026</h3>
+            <button id="cycle-editor-toggle-btn" class="btn btn-xs btn-outline">Cycle</button>
             <button id="next-month-btn" class="btn btn-icon btn-xs" aria-label="Next Month">&gt;</button>
+          </div>
+          <div id="cycle-editor-panel" class="cycle-editor-panel hidden" aria-live="polite">
+            <strong>Build your repeating cycle</strong>
+            <p class="section-desc">Tap dates to cycle through Workout, Rest, and Clear. Dates between the first and last selection repeat as one pattern.</p>
+            <div id="cycle-pattern-summary" class="cycle-pattern-summary">No dates selected.</div>
+            <div class="cycle-editor-actions">
+              <button id="save-cycle-pattern-btn" class="btn btn-primary btn-sm" disabled>Save Pattern</button>
+              <button id="clear-cycle-draft-btn" class="btn btn-outline btn-sm">Clear Draft</button>
+              <button id="cancel-cycle-edit-btn" class="btn btn-ghost btn-sm">Cancel</button>
+            </div>
           </div>
           <div class="calendar-weekdays">
             <span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span>
@@ -551,11 +562,11 @@
           </div>
         </div>
 
-        <!-- Workout Schedule & Profile Card -->
+        <!-- Profile Card -->
         <div class="card settings-card">
-          <h2>Profile & Workout Schedule</h2>
-          <p class="section-desc">Customize your profile name and workout training cycle.</p>
-          <form id="schedule-form" class="form-grid">
+          <h2>Profile</h2>
+          <p class="section-desc">Customize your profile name and picture.</p>
+          <form id="profile-form" class="form-grid">
             <div class="form-group">
               <label for="user-name-input">Profile Name</label>
               <input type="text" id="user-name-input" placeholder="e.g. Jason" required>
@@ -573,33 +584,7 @@
               </div>
             </div>
 
-            <div class="form-group">
-              <label for="schedule-preset-select">Schedule Cycle Preset</label>
-              <select id="schedule-preset-select" class="full-select">
-                <option value="5on2off">5 Days On / 2 Days Off</option>
-                <option value="3on1off">3 Days On / 1 Day Off</option>
-                <option value="4on3off">4 Days On / 3 Days Off</option>
-                <option value="custom">Custom Cycle</option>
-              </select>
-            </div>
-
-            <div id="schedule-custom-inputs" class="form-row split-2 hidden">
-              <div class="form-group">
-                <label for="schedule-days-on">Days On</label>
-                <input type="number" id="schedule-days-on" min="1" max="30" value="5">
-              </div>
-              <div class="form-group">
-                <label for="schedule-days-off">Days Off</label>
-                <input type="number" id="schedule-days-off" min="0" max="30" value="2">
-              </div>
-            </div>
-
-            <div class="form-group">
-              <label for="schedule-start-date">Cycle Start Date</label>
-              <input type="date" id="schedule-start-date" required>
-            </div>
-
-            <button type="submit" class="btn btn-secondary btn-full">Save Schedule Settings</button>
+            <button type="submit" class="btn btn-secondary btn-full">Save Profile</button>
           </form>
         </div>
 

@@ -95,6 +95,8 @@ let exercisePickerCallback = null;
 let calendarYear = new Date().getFullYear();
 let calendarMonth = new Date().getMonth();
 let selectedCalendarDateStr = null;
+let cycleEditorActive = false;
+let cycleDraftStates = {};
 
 // --- Initialization ---
 document.addEventListener('DOMContentLoaded', async () => {
@@ -420,60 +422,37 @@ function renderAll() {
 
 function renderHomeDashboard() {
   const user = appData.user || { name: 'Jason' };
-  const schedule = appData.schedule || { preset: '5on2off', daysOn: 5, daysOff: 2, startDate: getTodayDateStr() };
 
   // Set user name
   const nameEl = document.getElementById('home-user-name');
   if (nameEl) nameEl.textContent = user.name || 'Jason';
   renderProfileAvatar();
 
-  // Calculate Schedule Position
-  const startDateStr = schedule.startDate || getTodayDateStr();
-  const startMs = new Date(startDateStr + 'T00:00:00').getTime();
-  const todayMs = new Date(currentDateStr + 'T00:00:00').getTime();
-  const diffDays = Math.floor((todayMs - startMs) / 86400000);
-
-  const daysOn = Number(schedule.daysOn) || 5;
-  const daysOff = Number(schedule.daysOff) || 2;
-  const cycleLength = daysOn + daysOff;
-
-  const cycleDayIndex = ((diffDays % cycleLength) + cycleLength) % cycleLength;
-  const isWorkoutDay = cycleDayIndex < daysOn;
-  const dayNumInPhase = isWorkoutDay ? cycleDayIndex + 1 : cycleDayIndex - daysOn + 1;
-
-  // Workouts in current cycle
-  const cycleIndex = Math.floor(diffDays / cycleLength);
-  const cycleStartMs = startMs + (cycleIndex * cycleLength * 86400000);
-  const cycleEndMs = cycleStartMs + (cycleLength * 86400000);
-
-  const workoutsInCycle = (appData.workoutHistory || []).filter(w => {
-    return w.timestamp >= cycleStartMs && w.timestamp < cycleEndMs;
-  });
-
-  const completedCount = workoutsInCycle.length;
+  const scheduleStatus = getScheduleStatusForDate(currentDateStr);
+  const cycleSummary = getCurrentCycleWorkoutSummary(currentDateStr);
   const workoutLoggedToday = (appData.workoutHistory || []).some(w => w.date === currentDateStr);
 
   const statusEl = document.getElementById('home-user-status');
   if (statusEl) {
-    if (isWorkoutDay) {
+    if (scheduleStatus.isWorkoutDay) {
       if (workoutLoggedToday) {
         statusEl.textContent = 'On Schedule • Workout Completed';
         statusEl.style.color = 'var(--primary)';
       } else {
-        statusEl.textContent = `Workout Due • Day ${dayNumInPhase} of ${daysOn}`;
+        statusEl.textContent = `Workout Due • Day ${scheduleStatus.cycleDay} of ${scheduleStatus.patternLength}`;
         statusEl.style.color = '#f59e0b';
       }
     } else {
-      statusEl.textContent = `Rest Day • Day ${dayNumInPhase} of ${daysOff}`;
+      statusEl.textContent = `Rest Day • Day ${scheduleStatus.cycleDay} of ${scheduleStatus.patternLength}`;
       statusEl.style.color = '#3b82f6';
     }
   }
 
   // Workouts Card Subtitle & Ring
   const workoutsSubEl = document.getElementById('home-workouts-sub');
-  if (workoutsSubEl) workoutsSubEl.textContent = `${completedCount}/${daysOn} Completed`;
+  if (workoutsSubEl) workoutsSubEl.textContent = `${cycleSummary.completed}/${cycleSummary.scheduled} Completed`;
 
-  const workoutsPct = Math.min(100, Math.round((completedCount / daysOn) * 100));
+  const workoutsPct = cycleSummary.completionPercent;
   setRingProgress('ring-workouts', workoutsPct);
 
   // Nutrition Card Subtitle & Ring
@@ -491,25 +470,109 @@ function renderHomeDashboard() {
   // Workout Window Compact Bar
   const windowSubEl = document.getElementById('home-cycle-text');
   if (windowSubEl) {
-    if (isWorkoutDay) {
-      windowSubEl.textContent = `Day ${dayNumInPhase} of ${daysOn} • Workout Day`;
-    } else {
-      windowSubEl.textContent = `Rest Day ${dayNumInPhase} of ${daysOff} • Recovery`;
-    }
+    windowSubEl.textContent = `Day ${scheduleStatus.cycleDay} of ${scheduleStatus.patternLength} • ${scheduleStatus.isWorkoutDay ? 'Workout Day' : 'Rest Day'}`;
   }
 
-  const cyclePct = Math.min(100, Math.round(((cycleDayIndex + 1) / cycleLength) * 100));
+  const cyclePct = Math.round((scheduleStatus.cycleDay / scheduleStatus.patternLength) * 100);
   const windowBarEl = document.getElementById('home-cycle-bar');
   if (windowBarEl) windowBarEl.style.width = `${cyclePct}%`;
 
   // Calendar Card Subtitle & Ring
-  const adherencePct = calculate30DayAdherence();
   const streak = calculateCurrentStreak();
 
   const calSubEl = document.getElementById('home-calendar-sub');
-  if (calSubEl) calSubEl.textContent = `${adherencePct}% Adherence • ${streak} Day Streak`;
+  if (calSubEl) calSubEl.textContent = `${cycleSummary.completed}/${cycleSummary.scheduled} Completed`;
+  const calDetailEl = document.getElementById('home-calendar-detail');
+  if (calDetailEl) calDetailEl.textContent = `Current Cycle • ${streak} Day Streak`;
 
-  setRingProgress('ring-calendar', adherencePct);
+  setRingProgress('ring-calendar', workoutsPct);
+}
+
+function getSchedulePattern() {
+  if (!appData.schedule || typeof appData.schedule !== 'object') {
+    appData.schedule = { ...defaultData.schedule };
+  }
+  const schedule = appData.schedule;
+  if (Array.isArray(schedule.pattern) && schedule.pattern.length > 0) {
+    const pattern = schedule.pattern.filter(day => day === 'workout' || day === 'rest');
+    if (pattern.length > 0) {
+      schedule.pattern = pattern;
+      return pattern;
+    }
+  }
+
+  const daysOnValue = Number(schedule.daysOn);
+  const daysOffValue = Number(schedule.daysOff);
+  const daysOn = Number.isSafeInteger(daysOnValue) && daysOnValue > 0 ? daysOnValue : 5;
+  const daysOff = Number.isSafeInteger(daysOffValue) && daysOffValue >= 0 ? daysOffValue : 2;
+  const pattern = [
+    ...Array(daysOn).fill('workout'),
+    ...Array(daysOff).fill('rest')
+  ];
+  schedule.pattern = pattern;
+  return pattern;
+}
+
+function getUtcDayNumber(dateStr) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || ''));
+  if (!match) return NaN;
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const timestamp = Date.UTC(year, month, day);
+  const date = new Date(timestamp);
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month || date.getUTCDate() !== day) return NaN;
+  return Math.floor(timestamp / 86400000);
+}
+
+function getDateStringFromUtcDay(dayNumber) {
+  const date = new Date(dayNumber * 86400000);
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
+}
+
+function getScheduleStatusForDate(dateStr) {
+  const pattern = getSchedulePattern();
+  const schedule = appData.schedule;
+  const anchorDate = Number.isFinite(getUtcDayNumber(schedule.startDate))
+    ? schedule.startDate
+    : getTodayDateStr();
+  const dateDay = getUtcDayNumber(dateStr);
+  const anchorDay = getUtcDayNumber(anchorDate);
+  const safeDateDay = Number.isFinite(dateDay) ? dateDay : anchorDay;
+  const diffDays = safeDateDay - anchorDay;
+  const cycleIndex = Math.floor(diffDays / pattern.length);
+  const cycleDayIndex = ((diffDays % pattern.length) + pattern.length) % pattern.length;
+  const cycleStartDay = anchorDay + cycleIndex * pattern.length;
+  return {
+    dateStr: Number.isFinite(dateDay) ? dateStr : anchorDate,
+    isWorkoutDay: pattern[cycleDayIndex] === 'workout',
+    cycleDay: cycleDayIndex + 1,
+    cycleDayIndex,
+    patternLength: pattern.length,
+    cycleStartDate: getDateStringFromUtcDay(cycleStartDay),
+    cycleEndDate: getDateStringFromUtcDay(cycleStartDay + pattern.length)
+  };
+}
+
+function getCurrentCycleWorkoutSummary(dateStr) {
+  const scheduleStatus = getScheduleStatusForDate(dateStr);
+  const workoutDates = new Set((appData.workoutHistory || []).map(workout => workout.date));
+  let scheduled = 0;
+  let completed = 0;
+  const cycleStartDay = getUtcDayNumber(scheduleStatus.cycleStartDate);
+
+  for (let offset = 0; offset < scheduleStatus.patternLength; offset++) {
+    const cycleDate = getDateStringFromUtcDay(cycleStartDay + offset);
+    if (!getScheduleStatusForDate(cycleDate).isWorkoutDay) continue;
+    scheduled++;
+    if (workoutDates.has(cycleDate)) completed++;
+  }
+
+  return {
+    completed,
+    scheduled,
+    completionPercent: scheduled ? Math.min(100, Math.round((completed / scheduled) * 100)) : 0
+  };
 }
 
 function setRingProgress(ringId, pct) {
@@ -864,31 +927,12 @@ function renderSettingsInputs() {
   document.getElementById('country-select').value = appData.settings.country || 'United States';
   document.getElementById('usda-api-key').value = appData.settings.usdaApiKey || '';
 
-  // Profile & Schedule
+  // Profile
   const user = appData.user || { name: 'Jason' };
-  const schedule = appData.schedule || { preset: '5on2off', daysOn: 5, daysOff: 2, startDate: getTodayDateStr() };
   renderProfileAvatar();
 
   const nameInput = document.getElementById('user-name-input');
   if (nameInput) nameInput.value = user.name || 'Jason';
-
-  const presetSelect = document.getElementById('schedule-preset-select');
-  if (presetSelect) presetSelect.value = schedule.preset || '5on2off';
-
-  const customInputs = document.getElementById('schedule-custom-inputs');
-  if (customInputs) {
-    if (schedule.preset === 'custom') customInputs.classList.remove('hidden');
-    else customInputs.classList.add('hidden');
-  }
-
-  const daysOnInput = document.getElementById('schedule-days-on');
-  if (daysOnInput) daysOnInput.value = schedule.daysOn || 5;
-
-  const daysOffInput = document.getElementById('schedule-days-off');
-  if (daysOffInput) daysOffInput.value = schedule.daysOff || 2;
-
-  const startDateInput = document.getElementById('schedule-start-date');
-  if (startDateInput) startDateInput.value = schedule.startDate || getTodayDateStr();
 
   const pushPull = appData.pushPull;
   document.getElementById('push-pull-goal-pushUps').value = pushPull.goals.pushUps;
@@ -1085,8 +1129,8 @@ function setupFormsAndCalculators() {
     showToast('USDA API Key updated');
   });
 
-  // Schedule & Profile Settings
-  setupScheduleSettings();
+  // Profile Settings
+  setupProfileSettings();
   setupPushPullTracker();
 }
 
@@ -1206,52 +1250,16 @@ function addPushPullReps(exercise, amount) {
   if (selectedCalendarDateStr === today) showDayLog(today);
 }
 
-function setupScheduleSettings() {
-  const scheduleForm = document.getElementById('schedule-form');
-  const presetSelect = document.getElementById('schedule-preset-select');
-  const customInputs = document.getElementById('schedule-custom-inputs');
-  const daysOnInput = document.getElementById('schedule-days-on');
-  const daysOffInput = document.getElementById('schedule-days-off');
-
-  if (presetSelect) {
-    presetSelect.addEventListener('change', (e) => {
-      const val = e.target.value;
-      if (val === 'custom') {
-        if (customInputs) customInputs.classList.remove('hidden');
-      } else {
-        if (customInputs) customInputs.classList.add('hidden');
-        if (val === '5on2off') { daysOnInput.value = 5; daysOffInput.value = 2; }
-        else if (val === '3on1off') { daysOnInput.value = 3; daysOffInput.value = 1; }
-        else if (val === '4on3off') { daysOnInput.value = 4; daysOffInput.value = 3; }
-      }
-    });
-  }
-
-  if (scheduleForm) {
-    scheduleForm.addEventListener('submit', (e) => {
+function setupProfileSettings() {
+  const profileForm = document.getElementById('profile-form');
+  if (profileForm) {
+    profileForm.addEventListener('submit', (e) => {
       e.preventDefault();
       const userName = document.getElementById('user-name-input').value.trim() || 'Jason';
-      const preset = presetSelect.value;
-      let daysOn = parseInt(daysOnInput.value, 10) || 5;
-      let daysOff = parseInt(daysOffInput.value, 10) || 2;
-
-      if (preset === '5on2off') { daysOn = 5; daysOff = 2; }
-      else if (preset === '3on1off') { daysOn = 3; daysOff = 1; }
-      else if (preset === '4on3off') { daysOn = 4; daysOff = 3; }
-
-      const startDate = document.getElementById('schedule-start-date').value || getTodayDateStr();
-
       appData.user = { name: userName };
-      appData.schedule = {
-        preset,
-        daysOn,
-        daysOff,
-        startDate
-      };
-
       saveData();
       renderAll();
-      showToast('Profile & Schedule settings saved!');
+      showToast('Profile settings saved!');
     });
   }
 }
@@ -2801,6 +2809,8 @@ function setupWorkoutHandlers() {
     renderWorkoutCalendar();
   });
 
+  setupCycleEditorControls();
+
   document.getElementById('close-selected-log-btn').addEventListener('click', () => {
     document.getElementById('selected-day-log').classList.add('hidden');
   });
@@ -3796,6 +3806,7 @@ function renderWorkoutCalendar() {
     if (!workoutMap[w.date]) workoutMap[w.date] = [];
     workoutMap[w.date].push(w);
   });
+  const draftRange = cycleEditorActive ? getCycleDraftRange() : null;
 
   // Empty cells preceding 1st day
   for (let i = 0; i < firstDayIndex; i++) {
@@ -3812,18 +3823,32 @@ function renderWorkoutCalendar() {
 
     const dayCell = document.createElement('div');
     dayCell.className = 'calendar-day';
+    dayCell.dataset.date = dateKey;
     if (selectedCalendarDateStr === dateKey) dayCell.classList.add('selected');
 
     const hasWorkouts = workoutMap[dateKey] && workoutMap[dateKey].length > 0;
     const hasNutrition = appData.logs[dateKey] && appData.logs[dateKey].length > 0;
     const pushPullTotals = getPushPullDay(dateKey);
     const hasPushPull = pushPullTotals.pushUps > 0 || pushPullTotals.pullUps > 0;
+    const scheduleStatus = getScheduleStatusForDate(dateKey);
+    dayCell.classList.add(scheduleStatus.isWorkoutDay ? 'scheduled-workout-day' : 'scheduled-rest-day');
+    const isInDraftRange = draftRange && draftRange.startDate &&
+      dateKey >= draftRange.startDate && dateKey <= draftRange.endDate;
+    const draftState = cycleDraftStates[dateKey] || (isInDraftRange ? 'rest' : null);
+    if (cycleEditorActive && draftState) {
+      dayCell.classList.add(draftState === 'workout' ? 'cycle-draft-workout-day' : 'cycle-draft-rest-day');
+    }
+    const accessibleDayType = cycleEditorActive && draftState
+      ? `Draft ${draftState} day`
+      : scheduleStatus.isWorkoutDay ? 'Scheduled workout day' : 'Scheduled rest day';
+    dayCell.setAttribute('aria-label', `${dateKey}, ${accessibleDayType}`);
 
-    if (hasWorkouts || hasNutrition || hasPushPull) {
+    if (hasWorkouts || hasNutrition || hasPushPull || scheduleStatus.isWorkoutDay || cycleEditorActive) {
       dayCell.classList.add('has-data');
       if (hasWorkouts) dayCell.classList.add('workout-day');
 
       let dotsHtml = '<div class="calendar-dots">';
+      dotsHtml += `<div class="calendar-dot ${scheduleStatus.isWorkoutDay ? 'schedule-workout-dot' : 'schedule-rest-dot'}" title="${scheduleStatus.isWorkoutDay ? 'Scheduled workout day' : 'Scheduled rest day'}"></div>`;
       if (hasWorkouts) dotsHtml += '<div class="calendar-dot workout-dot" title="Workout logged"></div>';
       if (hasNutrition) dotsHtml += '<div class="calendar-dot nutrition-dot" title="Nutrition logged"></div>';
       if (hasPushPull) dotsHtml += '<div class="calendar-dot push-pull-dot" title="Push/Pull logged"></div>';
@@ -3831,10 +3856,20 @@ function renderWorkoutCalendar() {
 
       dayCell.innerHTML = `<span>${day}</span>${dotsHtml}`;
     } else {
-      dayCell.textContent = day;
+      dayCell.innerHTML = `<span>${day}</span><div class="calendar-dots"><div class="calendar-dot schedule-rest-dot" title="Scheduled rest day"></div></div>`;
     }
 
     dayCell.addEventListener('click', () => {
+      if (cycleEditorActive) {
+        const currentState = cycleDraftStates[dateKey];
+        if (!currentState) cycleDraftStates[dateKey] = 'workout';
+        else if (currentState === 'workout') cycleDraftStates[dateKey] = 'rest';
+        else delete cycleDraftStates[dateKey];
+        selectedCalendarDateStr = dateKey;
+        updateCycleEditorPanel();
+        renderWorkoutCalendar();
+        return;
+      }
       selectedCalendarDateStr = dateKey;
       renderWorkoutCalendar();
       showDayLog(dateKey);
@@ -3842,6 +3877,93 @@ function renderWorkoutCalendar() {
 
     grid.appendChild(dayCell);
   }
+}
+
+function getCycleDraftRange() {
+  const selectedDates = Object.keys(cycleDraftStates).sort();
+  if (!selectedDates.length) return { startDate: null, endDate: null, pattern: [] };
+  const startDate = selectedDates[0];
+  const endDate = selectedDates[selectedDates.length - 1];
+  const startDay = getUtcDayNumber(startDate);
+  const endDay = getUtcDayNumber(endDate);
+  const pattern = [];
+  for (let day = startDay; day <= endDay; day++) {
+    const dateKey = getDateStringFromUtcDay(day);
+    pattern.push(cycleDraftStates[dateKey] || 'rest');
+  }
+  return { startDate, endDate, pattern };
+}
+
+function updateCycleEditorPanel() {
+  const panel = document.getElementById('cycle-editor-panel');
+  const toggleButton = document.getElementById('cycle-editor-toggle-btn');
+  const summary = document.getElementById('cycle-pattern-summary');
+  const saveButton = document.getElementById('save-cycle-pattern-btn');
+  if (panel) panel.classList.toggle('hidden', !cycleEditorActive);
+  if (toggleButton) {
+    toggleButton.textContent = cycleEditorActive ? 'Exit Cycle' : 'Cycle';
+    toggleButton.classList.toggle('btn-primary', cycleEditorActive);
+    toggleButton.classList.toggle('btn-outline', !cycleEditorActive);
+  }
+  if (!summary || !saveButton) return;
+
+  const draftRange = getCycleDraftRange();
+  if (!draftRange.startDate) {
+    summary.textContent = 'No dates selected.';
+    saveButton.disabled = true;
+    return;
+  }
+  const workoutDays = draftRange.pattern.filter(day => day === 'workout').length;
+  const restDays = draftRange.pattern.length - workoutDays;
+  summary.textContent = `Pattern Length: ${draftRange.pattern.length} days • ${draftRange.startDate} to ${draftRange.endDate} • ${workoutDays} workout, ${restDays} rest`;
+  saveButton.disabled = false;
+}
+
+function setupCycleEditorControls() {
+  document.getElementById('cycle-editor-toggle-btn').addEventListener('click', () => {
+    if (cycleEditorActive) {
+      cycleEditorActive = false;
+      cycleDraftStates = {};
+    } else {
+      cycleEditorActive = true;
+      cycleDraftStates = {};
+    }
+    updateCycleEditorPanel();
+    renderWorkoutCalendar();
+  });
+
+  document.getElementById('clear-cycle-draft-btn').addEventListener('click', () => {
+    cycleDraftStates = {};
+    updateCycleEditorPanel();
+    renderWorkoutCalendar();
+  });
+
+  document.getElementById('cancel-cycle-edit-btn').addEventListener('click', () => {
+    cycleEditorActive = false;
+    cycleDraftStates = {};
+    updateCycleEditorPanel();
+    renderWorkoutCalendar();
+  });
+
+  document.getElementById('save-cycle-pattern-btn').addEventListener('click', () => {
+    const draftRange = getCycleDraftRange();
+    if (!draftRange.pattern.length) return;
+    const workoutDays = draftRange.pattern.filter(day => day === 'workout').length;
+    appData.schedule = {
+      ...(appData.schedule || {}),
+      preset: 'custom',
+      daysOn: workoutDays,
+      daysOff: draftRange.pattern.length - workoutDays,
+      pattern: draftRange.pattern,
+      startDate: draftRange.startDate
+    };
+    saveData();
+    cycleEditorActive = false;
+    cycleDraftStates = {};
+    updateCycleEditorPanel();
+    renderAll();
+    showToast(`Workout cycle saved (${draftRange.pattern.length} days)`);
+  });
 }
 
 function showDayLog(dateKey) {
@@ -3985,6 +4107,12 @@ function showDayLog(dateKey) {
     workoutHtml += `<p class="section-desc" style="font-style: italic; margin: 4px 0;">No workouts logged for this date.</p>`;
     workoutSection.innerHTML = workoutHtml;
   }
+
+  const scheduleStatus = getScheduleStatusForDate(dateKey);
+  const scheduledDay = document.createElement('p');
+  scheduledDay.className = 'section-desc calendar-schedule-status';
+  scheduledDay.textContent = `Schedule: ${scheduleStatus.isWorkoutDay ? 'Workout Day' : 'Rest Day'} • Day ${scheduleStatus.cycleDay} of ${scheduleStatus.patternLength}`;
+  workoutSection.appendChild(scheduledDay);
 
   contentEl.appendChild(workoutSection);
   container.classList.remove('hidden');
