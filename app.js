@@ -19,10 +19,12 @@ const defaultData = {
   },
   weightLogs: {},
   schedule: {
+    name: 'Workout Cycle',
     preset: '5on2off',
     daysOn: 5,
     daysOff: 2,
-    startDate: getTodayDateStr()
+    startDate: getTodayDateStr(),
+    routineIdsByIndex: []
   },
   caloriePlan: {
     active: false,
@@ -69,6 +71,7 @@ let appData = {
   ...defaultData,
   profile: normalizeProfileData(defaultData.profile),
   weightLogs: normalizeWeightLogs(defaultData.weightLogs),
+  schedule: normalizeScheduleData(defaultData.schedule),
   caloriePlan: normalizeCaloriePlan(defaultData.caloriePlan),
   pushPull: normalizePushPullData(defaultData.pushPull)
 };
@@ -126,6 +129,8 @@ let calendarMonth = new Date().getMonth();
 let selectedCalendarDateStr = null;
 let cycleEditorActive = false;
 let cycleDraftStates = {};
+let cycleDraftRoutineIdsByDate = {};
+let cycleDraftName = 'Workout Cycle';
 
 // --- Initialization ---
 document.addEventListener('DOMContentLoaded', async () => {
@@ -272,6 +277,60 @@ function normalizeRoutineTrackingModes(routines) {
   });
 }
 
+const ROUTINE_TYPE_META = {
+  strength: { label: 'Strength', color: '#ef4444' },
+  cardio: { label: 'Cardio', color: '#3b82f6' },
+  mixed: { label: 'Mixed', color: '#a855f7' }
+};
+
+function getRoutineType(routine) {
+  return routine && Object.prototype.hasOwnProperty.call(ROUTINE_TYPE_META, routine.type)
+    ? routine.type
+    : 'strength';
+}
+
+function normalizeRoutineTypes(routines) {
+  let changed = false;
+  (routines || []).forEach(routine => {
+    if (!routine || typeof routine !== 'object') return;
+    const type = getRoutineType(routine);
+    if (routine.type !== type) {
+      routine.type = type;
+      changed = true;
+    }
+  });
+  return changed;
+}
+
+function getRoutineTypeForWorkout(session) {
+  if (session && Object.prototype.hasOwnProperty.call(ROUTINE_TYPE_META, session.routineType)) {
+    return session.routineType;
+  }
+  const routine = (appData.routines || []).find(item =>
+    (session && session.routineId && item.id === session.routineId) ||
+    (session && session.routineName && item.name === session.routineName)
+  );
+  return getRoutineType(routine);
+}
+
+function getRoutineTypeBadgeHtml(type) {
+  const routineType = Object.prototype.hasOwnProperty.call(ROUTINE_TYPE_META, type) ? type : 'strength';
+  const meta = ROUTINE_TYPE_META[routineType];
+  return `<span class="routine-type-pill routine-type-${routineType}"><span class="routine-type-dot"></span>${meta.label}</span>`;
+}
+
+function normalizeScheduleData(data) {
+  const source = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  const schedule = { ...defaultData.schedule, ...source };
+  schedule.name = typeof schedule.name === 'string' && schedule.name.trim()
+    ? schedule.name.trim()
+    : 'Workout Cycle';
+  schedule.routineIdsByIndex = Array.isArray(schedule.routineIdsByIndex)
+    ? schedule.routineIdsByIndex.map(routineId => typeof routineId === 'string' && routineId.trim() ? routineId : null)
+    : [];
+  return schedule;
+}
+
 // Format date string for user friendly display
 function getFriendlyDateLabel(dateStr) {
   const today = getTodayDateStr();
@@ -306,11 +365,14 @@ function loadData() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
+      const sourceSchedule = parsed.schedule && typeof parsed.schedule === 'object'
+        ? parsed.schedule
+        : {};
       appData = {
         user: { ...defaultData.user, ...(parsed.user || {}) },
         profile: normalizeProfileData(parsed.profile),
         weightLogs: normalizeWeightLogs(parsed.weightLogs),
-        schedule: { ...defaultData.schedule, ...(parsed.schedule || {}) },
+        schedule: normalizeScheduleData(parsed.schedule),
         caloriePlan: normalizeCaloriePlan(parsed.caloriePlan),
         targets: { ...defaultData.targets, ...parsed.targets },
         settings: { ...defaultData.settings, ...parsed.settings },
@@ -337,14 +399,26 @@ function loadData() {
         });
       }
       normalizeRoutineTrackingModes(appData.routines);
+      const routineTypesMigrated = normalizeRoutineTypes(appData.routines);
+      const schedulePattern = getSchedulePattern();
+      const scheduleNeedsMigration =
+        typeof sourceSchedule.name !== 'string' ||
+        !sourceSchedule.name.trim() ||
+        !Array.isArray(sourceSchedule.pattern) ||
+        sourceSchedule.pattern.length !== schedulePattern.length ||
+        !Array.isArray(sourceSchedule.routineIdsByIndex) ||
+        sourceSchedule.routineIdsByIndex.length !== schedulePattern.length;
+      if (routineTypesMigrated || scheduleNeedsMigration) saveData();
     } else {
       appData = {
         ...defaultData,
         profile: normalizeProfileData(defaultData.profile),
         weightLogs: normalizeWeightLogs(defaultData.weightLogs),
+        schedule: normalizeScheduleData(defaultData.schedule),
         caloriePlan: normalizeCaloriePlan(defaultData.caloriePlan),
         pushPull: normalizePushPullData(defaultData.pushPull)
       };
+      getSchedulePattern();
       saveData();
     }
   } catch (e) {
@@ -353,6 +427,7 @@ function loadData() {
       ...defaultData,
       profile: normalizeProfileData(defaultData.profile),
       weightLogs: normalizeWeightLogs(defaultData.weightLogs),
+      schedule: normalizeScheduleData(defaultData.schedule),
       caloriePlan: normalizeCaloriePlan(defaultData.caloriePlan),
       pushPull: normalizePushPullData(defaultData.pushPull)
     };
@@ -537,6 +612,8 @@ function renderHomeDashboard() {
   const scheduleStatus = getScheduleStatusForDate(currentDateStr);
   const cycleSummary = getCurrentCycleWorkoutSummary(currentDateStr);
   const workoutLoggedToday = (appData.workoutHistory || []).some(w => w.date === currentDateStr);
+  const cycleTitleEl = document.getElementById('home-window-title');
+  if (cycleTitleEl) cycleTitleEl.textContent = scheduleStatus.cycleName;
 
   const statusEl = document.getElementById('home-user-status');
   if (statusEl) {
@@ -579,6 +656,29 @@ function renderHomeDashboard() {
     windowSubEl.textContent = `Day ${scheduleStatus.cycleDay} of ${scheduleStatus.patternLength} • ${scheduleStatus.isWorkoutDay ? 'Workout Day' : 'Rest Day'}`;
   }
 
+  const assignmentLabel = document.getElementById('home-cycle-assignment-label');
+  const assignmentBadge = document.getElementById('home-cycle-routine-badge');
+  const startRoutineButton = document.getElementById('home-cycle-start-routine');
+  if (assignmentLabel && assignmentBadge && startRoutineButton) {
+    if (!scheduleStatus.isWorkoutDay) {
+      assignmentLabel.textContent = 'Rest Day';
+      assignmentBadge.classList.add('hidden');
+      startRoutineButton.classList.add('hidden');
+      delete startRoutineButton.dataset.routineId;
+    } else if (scheduleStatus.routine) {
+      assignmentLabel.textContent = scheduleStatus.routine.name;
+      assignmentBadge.innerHTML = getRoutineTypeBadgeHtml(getRoutineType(scheduleStatus.routine));
+      assignmentBadge.classList.remove('hidden');
+      startRoutineButton.classList.remove('hidden');
+      startRoutineButton.dataset.routineId = scheduleStatus.routine.id;
+    } else {
+      assignmentLabel.textContent = 'No routine assigned';
+      assignmentBadge.classList.add('hidden');
+      startRoutineButton.classList.add('hidden');
+      delete startRoutineButton.dataset.routineId;
+    }
+  }
+
   const cyclePct = Math.round((scheduleStatus.cycleDay / scheduleStatus.patternLength) * 100);
   const windowBarEl = document.getElementById('home-cycle-bar');
   if (windowBarEl) windowBarEl.style.width = `${cyclePct}%`;
@@ -596,13 +696,19 @@ function renderHomeDashboard() {
 
 function getSchedulePattern() {
   if (!appData.schedule || typeof appData.schedule !== 'object') {
-    appData.schedule = { ...defaultData.schedule };
+    appData.schedule = normalizeScheduleData(defaultData.schedule);
   }
   const schedule = appData.schedule;
   if (Array.isArray(schedule.pattern) && schedule.pattern.length > 0) {
     const pattern = schedule.pattern.filter(day => day === 'workout' || day === 'rest');
     if (pattern.length > 0) {
       schedule.pattern = pattern;
+      const currentRoutineIds = Array.isArray(schedule.routineIdsByIndex) ? schedule.routineIdsByIndex : [];
+      schedule.routineIdsByIndex = pattern.map((day, index) =>
+        day === 'workout' && typeof currentRoutineIds[index] === 'string'
+          ? currentRoutineIds[index]
+          : null
+      );
       return pattern;
     }
   }
@@ -616,6 +722,12 @@ function getSchedulePattern() {
     ...Array(daysOff).fill('rest')
   ];
   schedule.pattern = pattern;
+  const currentRoutineIds = Array.isArray(schedule.routineIdsByIndex) ? schedule.routineIdsByIndex : [];
+  schedule.routineIdsByIndex = pattern.map((day, index) =>
+    day === 'workout' && typeof currentRoutineIds[index] === 'string'
+      ? currentRoutineIds[index]
+      : null
+  );
   return pattern;
 }
 
@@ -649,12 +761,23 @@ function getScheduleStatusForDate(dateStr) {
   const cycleIndex = Math.floor(diffDays / pattern.length);
   const cycleDayIndex = ((diffDays % pattern.length) + pattern.length) % pattern.length;
   const cycleStartDay = anchorDay + cycleIndex * pattern.length;
+  const isWorkoutDay = pattern[cycleDayIndex] === 'workout';
+  const mappedRoutineId = isWorkoutDay ? schedule.routineIdsByIndex[cycleDayIndex] : null;
+  const routine = mappedRoutineId
+    ? (appData.routines || []).find(item => item.id === mappedRoutineId) || null
+    : null;
   return {
     dateStr: Number.isFinite(dateDay) ? dateStr : anchorDate,
-    isWorkoutDay: pattern[cycleDayIndex] === 'workout',
+    status: isWorkoutDay ? 'workout' : 'rest',
+    isWorkoutDay,
     cycleDay: cycleDayIndex + 1,
     cycleDayIndex,
+    cycleIndex: cycleDayIndex,
+    cycleNumber: cycleIndex,
     patternLength: pattern.length,
+    routineId: routine ? routine.id : null,
+    routine,
+    cycleName: schedule.name || 'Workout Cycle',
     cycleStartDate: getDateStringFromUtcDay(cycleStartDay),
     cycleEndDate: getDateStringFromUtcDay(cycleStartDay + pattern.length)
   };
@@ -1979,7 +2102,7 @@ function setupBackupHandlers() {
           user: { ...defaultData.user, ...(imported.user || {}) },
           profile: normalizeProfileData(imported.profile),
           weightLogs: normalizeWeightLogs(imported.weightLogs),
-          schedule: { ...defaultData.schedule, ...(imported.schedule || {}) },
+          schedule: normalizeScheduleData(imported.schedule),
           caloriePlan: normalizeCaloriePlan(imported.caloriePlan),
           targets: { ...defaultData.targets, ...imported.targets },
           settings: { ...defaultData.settings, ...imported.settings },
@@ -1995,6 +2118,7 @@ function setupBackupHandlers() {
         };
 
         normalizeRoutineTrackingModes(appData.routines);
+        normalizeRoutineTypes(appData.routines);
         migrateWeightCheckInsToDailyLogs();
         syncProfileCurrentWeight();
         ensureTodayWeightSnapshot();
@@ -3338,6 +3462,13 @@ function setupWorkoutSubtabs() {
 
 // --- Handlers & Listeners ---
 function setupWorkoutHandlers() {
+  document.getElementById('home-cycle-start-routine').addEventListener('click', event => {
+    const routineId = event.currentTarget.dataset.routineId;
+    if (routineId && (appData.routines || []).some(routine => routine.id === routineId)) {
+      startWorkout(routineId);
+    }
+  });
+
   // Start Empty Workout
   document.getElementById('start-empty-workout-btn').addEventListener('click', () => {
     startWorkout(null);
@@ -3447,6 +3578,7 @@ function setupWorkoutHandlers() {
   routineForm.addEventListener('submit', (e) => {
     e.preventDefault();
     const name = document.getElementById('routine-name-input').value.trim();
+    const type = document.getElementById('routine-type-select').value;
     if (!name) return;
 
     if (currentEditingRoutineExercises.length === 0) {
@@ -3458,12 +3590,14 @@ function setupWorkoutHandlers() {
       const routine = appData.routines.find(r => r.id === currentEditingRoutineId);
       if (routine) {
         routine.name = name;
+        routine.type = type;
         routine.exercises = [...currentEditingRoutineExercises];
       }
     } else {
       const newRoutine = {
         id: 'routine_' + Date.now(),
         name,
+        type,
         exercises: [...currentEditingRoutineExercises]
       };
       if (!appData.routines) appData.routines = [];
@@ -3591,13 +3725,15 @@ function renderRoutinesList() {
 
   routines.forEach(rt => {
     const card = document.createElement('div');
-    card.className = 'card meal-card';
+    const routineType = getRoutineType(rt);
+    card.className = `card meal-card routine-card routine-type-${routineType}`;
+    card.style.setProperty('--routine-accent', ROUTINE_TYPE_META[routineType].color);
     const exNames = (rt.exercises || []).map(item => getExerciseById(item.exerciseId).name).slice(0, 4).join(', ');
 
     card.innerHTML = `
       <div class="meal-header">
         <div class="meal-title-group">
-          <h3>${escapeHtml(rt.name)}</h3>
+          <h3>${escapeHtml(rt.name)} ${getRoutineTypeBadgeHtml(routineType)}</h3>
           <span class="meal-calories">${rt.exercises ? rt.exercises.length : 0} exercises</span>
         </div>
         <div style="display: flex; gap: 6px;">
@@ -3624,6 +3760,11 @@ function renderRoutinesList() {
 
 function deleteRoutine(id) {
   appData.routines = appData.routines.filter(r => r.id !== id);
+  if (Array.isArray(appData.schedule.routineIdsByIndex)) {
+    appData.schedule.routineIdsByIndex = appData.schedule.routineIdsByIndex.map(routineId =>
+      routineId === id ? null : routineId
+    );
+  }
   saveData();
   renderAll();
   showToast('Routine deleted');
@@ -3633,6 +3774,7 @@ function deleteRoutine(id) {
 function openRoutineEditor(routineId = null) {
   currentEditingRoutineId = routineId;
   const nameInput = document.getElementById('routine-name-input');
+  const typeSelect = document.getElementById('routine-type-select');
   const titleEl = document.getElementById('routine-editor-title');
 
   if (routineId) {
@@ -3640,6 +3782,7 @@ function openRoutineEditor(routineId = null) {
     if (routine) {
       titleEl.textContent = 'Edit Routine';
       nameInput.value = routine.name;
+      typeSelect.value = getRoutineType(routine);
       currentEditingRoutineExercises = routine.exercises ? routine.exercises.map(ex => ({
         exerciseId: ex.exerciseId,
         targetSets: ex.targetSets || 3,
@@ -3653,6 +3796,7 @@ function openRoutineEditor(routineId = null) {
   } else {
     titleEl.textContent = 'Create Routine';
     nameInput.value = '';
+    typeSelect.value = 'strength';
     currentEditingRoutineExercises = [];
   }
 
@@ -3937,12 +4081,16 @@ function openExerciseDetailModal(exerciseId, trackingMode = 'weight_reps', dista
 // --- Active Workout Engine ---
 function startWorkout(routineId = null) {
   let routineName = 'Empty Workout';
+  let routineType = 'strength';
+  let assignedRoutineId = null;
   let initialExercises = [];
 
   if (routineId) {
     const rt = appData.routines.find(r => r.id === routineId);
     if (rt) {
       routineName = rt.name;
+      routineType = getRoutineType(rt);
+      assignedRoutineId = rt.id;
       initialExercises = (rt.exercises || []).map(item => {
         const exObj = getExerciseById(item.exerciseId);
         const targetSetsCount = Number(item.targetSets) || 3;
@@ -3968,6 +4116,8 @@ function startWorkout(routineId = null) {
   activeWorkout = {
     id: 'workout_' + Date.now(),
     routineName,
+    routineId: assignedRoutineId,
+    routineType,
     startTime: Date.now(),
     exercises: initialExercises
   };
@@ -4348,6 +4498,8 @@ function finishActiveWorkout() {
   const sessionEntry = {
     id: activeWorkout.id,
     routineName: activeWorkout.routineName,
+    routineId: activeWorkout.routineId || null,
+    routineType: activeWorkout.routineType || 'strength',
     date: getTodayDateStr(),
     timestamp: Date.now(),
     durationStr,
@@ -4489,13 +4641,23 @@ function renderWorkoutCalendar() {
     const isInDraftRange = draftRange && draftRange.startDate &&
       dateKey >= draftRange.startDate && dateKey <= draftRange.endDate;
     const draftState = cycleDraftStates[dateKey] || (isInDraftRange ? 'rest' : null);
+    const draftIndex = isInDraftRange
+      ? getUtcDayNumber(dateKey) - getUtcDayNumber(draftRange.startDate)
+      : -1;
+    const draftRoutineId = draftIndex >= 0 ? draftRange.routineIdsByIndex[draftIndex] : null;
+    const assignedRoutineId = cycleEditorActive && isInDraftRange
+      ? draftRoutineId
+      : scheduleStatus.routineId;
+    const assignedRoutine = assignedRoutineId
+      ? (appData.routines || []).find(routine => routine.id === assignedRoutineId)
+      : null;
     if (cycleEditorActive && draftState) {
       dayCell.classList.add(draftState === 'workout' ? 'cycle-draft-workout-day' : 'cycle-draft-rest-day');
     }
     const accessibleDayType = cycleEditorActive && draftState
       ? `Draft ${draftState} day`
       : scheduleStatus.isWorkoutDay ? 'Scheduled workout day' : 'Scheduled rest day';
-    dayCell.setAttribute('aria-label', `${dateKey}, ${accessibleDayType}`);
+    dayCell.setAttribute('aria-label', `${dateKey}, ${accessibleDayType}${assignedRoutine ? `, ${assignedRoutine.name}` : ''}`);
 
     if (hasWorkouts || hasNutrition || hasPushPull || scheduleStatus.isWorkoutDay || cycleEditorActive) {
       dayCell.classList.add('has-data');
@@ -4503,6 +4665,10 @@ function renderWorkoutCalendar() {
 
       let dotsHtml = '<div class="calendar-dots">';
       dotsHtml += `<div class="calendar-dot ${scheduleStatus.isWorkoutDay ? 'schedule-workout-dot' : 'schedule-rest-dot'}" title="${scheduleStatus.isWorkoutDay ? 'Scheduled workout day' : 'Scheduled rest day'}"></div>`;
+      if (assignedRoutine) {
+        const routineType = getRoutineType(assignedRoutine);
+        dotsHtml += `<div class="calendar-dot routine-assignment-dot routine-type-${routineType}" title="${escapeHtml(assignedRoutine.name)}" style="--routine-accent: ${ROUTINE_TYPE_META[routineType].color};"></div>`;
+      }
       if (hasWorkouts) dotsHtml += '<div class="calendar-dot workout-dot" title="Workout logged"></div>';
       if (hasNutrition) dotsHtml += '<div class="calendar-dot nutrition-dot" title="Nutrition logged"></div>';
       if (hasPushPull) dotsHtml += '<div class="calendar-dot push-pull-dot" title="Push/Pull logged"></div>';
@@ -4516,9 +4682,16 @@ function renderWorkoutCalendar() {
     dayCell.addEventListener('click', () => {
       if (cycleEditorActive) {
         const currentState = cycleDraftStates[dateKey];
-        if (!currentState) cycleDraftStates[dateKey] = 'workout';
-        else if (currentState === 'workout') cycleDraftStates[dateKey] = 'rest';
-        else delete cycleDraftStates[dateKey];
+        if (!currentState) {
+          cycleDraftStates[dateKey] = 'workout';
+          cycleDraftRoutineIdsByDate[dateKey] = getScheduleStatusForDate(dateKey).routineId || null;
+        } else if (currentState === 'workout') {
+          cycleDraftStates[dateKey] = 'rest';
+          delete cycleDraftRoutineIdsByDate[dateKey];
+        } else {
+          delete cycleDraftStates[dateKey];
+          delete cycleDraftRoutineIdsByDate[dateKey];
+        }
         selectedCalendarDateStr = dateKey;
         updateCycleEditorPanel();
         renderWorkoutCalendar();
@@ -4535,17 +4708,22 @@ function renderWorkoutCalendar() {
 
 function getCycleDraftRange() {
   const selectedDates = Object.keys(cycleDraftStates).sort();
-  if (!selectedDates.length) return { startDate: null, endDate: null, pattern: [] };
+  if (!selectedDates.length) {
+    return { startDate: null, endDate: null, pattern: [], routineIdsByIndex: [] };
+  }
   const startDate = selectedDates[0];
   const endDate = selectedDates[selectedDates.length - 1];
   const startDay = getUtcDayNumber(startDate);
   const endDay = getUtcDayNumber(endDate);
   const pattern = [];
+  const routineIdsByIndex = [];
   for (let day = startDay; day <= endDay; day++) {
     const dateKey = getDateStringFromUtcDay(day);
-    pattern.push(cycleDraftStates[dateKey] || 'rest');
+    const status = cycleDraftStates[dateKey] || 'rest';
+    pattern.push(status);
+    routineIdsByIndex.push(status === 'workout' ? cycleDraftRoutineIdsByDate[dateKey] || null : null);
   }
-  return { startDate, endDate, pattern };
+  return { startDate, endDate, pattern, routineIdsByIndex };
 }
 
 function updateCycleEditorPanel() {
@@ -4553,6 +4731,7 @@ function updateCycleEditorPanel() {
   const toggleButton = document.getElementById('cycle-editor-toggle-btn');
   const summary = document.getElementById('cycle-pattern-summary');
   const saveButton = document.getElementById('save-cycle-pattern-btn');
+  const assignments = document.getElementById('cycle-routine-assignments');
   if (panel) panel.classList.toggle('hidden', !cycleEditorActive);
   if (toggleButton) {
     toggleButton.textContent = cycleEditorActive ? 'Exit Cycle' : 'Cycle';
@@ -4562,25 +4741,78 @@ function updateCycleEditorPanel() {
   if (!summary || !saveButton) return;
 
   const draftRange = getCycleDraftRange();
+  const normalizedName = cycleDraftName.trim() || 'Workout Cycle';
   if (!draftRange.startDate) {
     summary.textContent = 'No dates selected.';
-    saveButton.disabled = true;
+    if (assignments) assignments.innerHTML = '';
+    saveButton.textContent = 'Save Name';
+    saveButton.disabled = normalizedName === (appData.schedule.name || 'Workout Cycle');
     return;
   }
   const workoutDays = draftRange.pattern.filter(day => day === 'workout').length;
   const restDays = draftRange.pattern.length - workoutDays;
   summary.textContent = `Pattern Length: ${draftRange.pattern.length} days • ${draftRange.startDate} to ${draftRange.endDate} • ${workoutDays} workout, ${restDays} rest`;
+  saveButton.textContent = 'Save Pattern';
   saveButton.disabled = false;
+
+  if (!assignments) return;
+  const startDay = getUtcDayNumber(draftRange.startDate);
+  assignments.innerHTML = draftRange.pattern.map((status, index) => {
+    if (status !== 'workout') return '';
+    const dateKey = getDateStringFromUtcDay(startDay + index);
+    const selectedRoutineId = draftRange.routineIdsByIndex[index] || '';
+    const selectedRoutine = (appData.routines || []).find(routine => routine.id === selectedRoutineId);
+    const routineType = selectedRoutine ? getRoutineType(selectedRoutine) : null;
+    const routineBadge = selectedRoutine
+      ? `<span class="routine-type-pill routine-type-${routineType}"><span class="routine-type-dot"></span>${escapeHtml(selectedRoutine.name)}</span>`
+      : '';
+    const options = (appData.routines || []).map(routine => `
+      <option value="${escapeHtml(routine.id)}" ${routine.id === selectedRoutineId ? 'selected' : ''}>
+        ${escapeHtml(routine.name)} (${ROUTINE_TYPE_META[getRoutineType(routine)].label})
+      </option>
+    `).join('');
+    return `
+      <div class="cycle-routine-assignment ${routineType ? `routine-type-${routineType}` : ''}">
+        <div class="cycle-routine-assignment-label">
+          <strong>Day ${index + 1}</strong>
+          <span>${dateKey}</span>
+          ${routineBadge}
+        </div>
+        <select class="full-select cycle-routine-select" data-date="${dateKey}" aria-label="Routine for cycle day ${index + 1}">
+          <option value="" ${selectedRoutineId ? '' : 'selected'}>None / Any</option>
+          ${options}
+        </select>
+      </div>
+    `;
+  }).join('');
+
+  assignments.querySelectorAll('.cycle-routine-select').forEach(select => {
+    select.addEventListener('change', () => {
+      cycleDraftRoutineIdsByDate[select.dataset.date] = select.value || null;
+      updateCycleEditorPanel();
+      renderWorkoutCalendar();
+    });
+  });
 }
 
 function setupCycleEditorControls() {
+  const cycleNameInput = document.getElementById('cycle-name-input');
+  cycleNameInput.addEventListener('input', () => {
+    cycleDraftName = cycleNameInput.value;
+    updateCycleEditorPanel();
+  });
+
   document.getElementById('cycle-editor-toggle-btn').addEventListener('click', () => {
     if (cycleEditorActive) {
       cycleEditorActive = false;
       cycleDraftStates = {};
+      cycleDraftRoutineIdsByDate = {};
     } else {
       cycleEditorActive = true;
       cycleDraftStates = {};
+      cycleDraftRoutineIdsByDate = {};
+      cycleDraftName = appData.schedule.name || 'Workout Cycle';
+      cycleNameInput.value = cycleDraftName;
     }
     updateCycleEditorPanel();
     renderWorkoutCalendar();
@@ -4588,6 +4820,7 @@ function setupCycleEditorControls() {
 
   document.getElementById('clear-cycle-draft-btn').addEventListener('click', () => {
     cycleDraftStates = {};
+    cycleDraftRoutineIdsByDate = {};
     updateCycleEditorPanel();
     renderWorkoutCalendar();
   });
@@ -4595,25 +4828,40 @@ function setupCycleEditorControls() {
   document.getElementById('cancel-cycle-edit-btn').addEventListener('click', () => {
     cycleEditorActive = false;
     cycleDraftStates = {};
+    cycleDraftRoutineIdsByDate = {};
     updateCycleEditorPanel();
     renderWorkoutCalendar();
   });
 
   document.getElementById('save-cycle-pattern-btn').addEventListener('click', () => {
     const draftRange = getCycleDraftRange();
-    if (!draftRange.pattern.length) return;
+    const cycleName = cycleDraftName.trim() || 'Workout Cycle';
+    if (!draftRange.pattern.length) {
+      if (cycleName === (appData.schedule.name || 'Workout Cycle')) return;
+      appData.schedule = normalizeScheduleData({ ...appData.schedule, name: cycleName });
+      saveData();
+      cycleEditorActive = false;
+      updateCycleEditorPanel();
+      renderAll();
+      showToast(`Cycle renamed to "${cycleName}"`);
+      return;
+    }
+
     const workoutDays = draftRange.pattern.filter(day => day === 'workout').length;
-    appData.schedule = {
+    appData.schedule = normalizeScheduleData({
       ...(appData.schedule || {}),
+      name: cycleName,
       preset: 'custom',
       daysOn: workoutDays,
       daysOff: draftRange.pattern.length - workoutDays,
       pattern: draftRange.pattern,
+      routineIdsByIndex: draftRange.routineIdsByIndex,
       startDate: draftRange.startDate
-    };
+    });
     saveData();
     cycleEditorActive = false;
     cycleDraftStates = {};
+    cycleDraftRoutineIdsByDate = {};
     updateCycleEditorPanel();
     renderAll();
     showToast(`Workout cycle saved (${draftRange.pattern.length} days)`);
@@ -4758,7 +5006,9 @@ function showDayLog(dateKey) {
 
     workoutSessions.forEach(sess => {
       const sessCard = document.createElement('div');
-      sessCard.className = 'card';
+      const routineType = getRoutineTypeForWorkout(sess);
+      sessCard.className = `card routine-log-card routine-type-${routineType}`;
+      sessCard.style.setProperty('--routine-accent', ROUTINE_TYPE_META[routineType].color);
       sessCard.style.background = '#09090b';
       sessCard.style.padding = '12px';
       sessCard.style.marginBottom = '10px';
@@ -4766,7 +5016,7 @@ function showDayLog(dateKey) {
       sessCard.innerHTML = `
         <div class="meal-header" style="margin-bottom: 8px;">
           <div>
-            <h5 style="font-size: 0.95rem; font-weight: 700;">${escapeHtml(sess.routineName)}</h5>
+            <h5 style="font-size: 0.95rem; font-weight: 700;">${escapeHtml(sess.routineName)} ${getRoutineTypeBadgeHtml(routineType)}</h5>
             <span class="section-desc">${formatWorkoutSessionOverview(sess, '|')}</span>
           </div>
           <button class="delete-btn delete-sess-btn" data-id="${sess.id}" title="Delete session">
@@ -4803,7 +5053,14 @@ function showDayLog(dateKey) {
   const scheduleStatus = getScheduleStatusForDate(dateKey);
   const scheduledDay = document.createElement('p');
   scheduledDay.className = 'section-desc calendar-schedule-status';
-  scheduledDay.textContent = `Schedule: ${scheduleStatus.isWorkoutDay ? 'Workout Day' : 'Rest Day'} • Day ${scheduleStatus.cycleDay} of ${scheduleStatus.patternLength}`;
+  scheduledDay.textContent = `${scheduleStatus.cycleName}: ${scheduleStatus.isWorkoutDay ? 'Workout Day' : 'Rest Day'} • Day ${scheduleStatus.cycleDay} of ${scheduleStatus.patternLength}`;
+  if (scheduleStatus.routine) {
+    const routineBadge = document.createElement('span');
+    const routineType = getRoutineType(scheduleStatus.routine);
+    routineBadge.className = `routine-type-pill routine-type-${routineType} calendar-routine-assignment`;
+    routineBadge.innerHTML = `<span class="routine-type-dot"></span>${escapeHtml(scheduleStatus.routine.name)}`;
+    scheduledDay.appendChild(routineBadge);
+  }
   workoutSection.appendChild(scheduledDay);
 
   contentEl.appendChild(workoutSection);
@@ -4838,13 +5095,15 @@ function renderRecentWorkoutsList() {
   const recent = [...history].reverse().slice(0, 10);
   recent.forEach(sess => {
     const li = document.createElement('li');
-    li.className = 'food-item';
+    const routineType = getRoutineTypeForWorkout(sess);
+    li.className = `food-item routine-log-card routine-type-${routineType}`;
+    li.style.setProperty('--routine-accent', ROUTINE_TYPE_META[routineType].color);
     const timeDistanceSummaries = (sess.exercises || [])
       .filter(ex => ex.trackingMode === 'time_distance')
       .map(ex => `${escapeHtml(ex.name)}: ${ex.sets.map(set => formatWorkoutSet(ex, set)).join(', ')}`);
     li.innerHTML = `
       <div class="food-details">
-        <span class="food-main">${escapeHtml(sess.routineName)} <span class="food-grams">(${sess.date})</span></span>
+        <span class="food-main">${escapeHtml(sess.routineName)} ${getRoutineTypeBadgeHtml(routineType)} <span class="food-grams">(${sess.date})</span></span>
         <span class="food-sub">${formatWorkoutSessionOverview(sess, '•')}</span>
         ${timeDistanceSummaries.length ? `<span class="food-sub">${timeDistanceSummaries.join('<br>')}</span>` : ''}
       </div>

@@ -111,10 +111,15 @@
           <!-- CARD 4 (Bottom): Compact Workout Window Bar -->
           <div id="home-window-card" class="gta-card gta-card-window">
             <div class="gta-window-header">
-              <span class="gta-window-title">Workout window</span>
+              <span id="home-window-title" class="gta-window-title">Workout Cycle</span>
               <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" class="gta-window-icon"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
             </div>
             <span id="home-cycle-text" class="gta-window-sub">Day 1 of 5 • Workout Day</span>
+            <div class="gta-cycle-assignment">
+              <span id="home-cycle-assignment-label">No routine assigned</span>
+              <span id="home-cycle-routine-badge" class="hidden"></span>
+              <button type="button" id="home-cycle-start-routine" class="btn btn-xs btn-outline hidden">Start Workout</button>
+            </div>
             <div class="progress-bar-bg small" style="margin-top: 6px;">
               <div id="home-cycle-bar" class="progress-bar-fill cal-fill" style="width: 20%;"></div>
             </div>
@@ -390,7 +395,12 @@
           <div id="cycle-editor-panel" class="cycle-editor-panel hidden" aria-live="polite">
             <strong>Build your repeating cycle</strong>
             <p class="section-desc">Tap dates to cycle through Workout, Rest, and Clear. Dates between the first and last selection repeat as one pattern.</p>
+            <div class="cycle-name-control">
+              <label for="cycle-name-input">Cycle name</label>
+              <input id="cycle-name-input" type="text" maxlength="40" value="Workout Cycle">
+            </div>
             <div id="cycle-pattern-summary" class="cycle-pattern-summary">No dates selected.</div>
+            <div id="cycle-routine-assignments" class="cycle-routine-assignments"></div>
             <div class="cycle-editor-actions">
               <button id="save-cycle-pattern-btn" class="btn btn-primary btn-sm" disabled>Save Pattern</button>
               <button id="clear-cycle-draft-btn" class="btn btn-outline btn-sm">Clear Draft</button>
@@ -1142,6 +1152,14 @@
           <div class="form-group">
             <label for="routine-name-input">Routine Name</label>
             <input type="text" id="routine-name-input" placeholder="e.g. Chest & Triceps Day" required>
+          </div>
+          <div class="form-group">
+            <label for="routine-type-select">Routine Type</label>
+            <select id="routine-type-select" class="full-select">
+              <option value="strength">Strength</option>
+              <option value="cardio">Cardio</option>
+              <option value="mixed">Mixed</option>
+            </select>
           </div>
 
           <div class="builder-ingredients-section">
