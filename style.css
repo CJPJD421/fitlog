@@ -1087,11 +1087,15 @@ body {
 /* Search Source Toggle */
 .search-source-toggle {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   background: #09090b;
   padding: 6px 10px;
   border-radius: 10px;
   border: 1px solid var(--card-border);
+}
+
+.search-warning {
+  color: #f59e0b;
 }
 
 .toggle-option {

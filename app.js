@@ -56,6 +56,25 @@ let currentMealIngredients = [];
 let currentEditingFoodEntryId = null;
 let currentCustomMealToLog = null;
 
+function createFoodSearchSource(id, label, badgeLabel, search) {
+  return {
+    id,
+    label,
+    badgeLabel,
+    search: async query => (await search(query)).map(item => ({
+      ...item,
+      source: id,
+      sourceLabel: label,
+      sourceBadge: badgeLabel
+    }))
+  };
+}
+
+const FOOD_SEARCH_SOURCES = [
+  createFoodSearchSource('usda', 'USDA', 'USDA', searchUSDANormalizedFoods),
+  createFoodSearchSource('off', 'Open Food Facts', 'OFF', searchOFFNormalizedFoods)
+];
+
 // Scanner state
 let html5QrCodeInstance = null;
 let isScannerRunning = false;
@@ -1520,21 +1539,44 @@ function setupFoodSearch() {
     const query = searchInput.value.trim();
     if (!query) return;
 
-    const source = document.querySelector('input[name="search-source"]:checked').value;
+    const selectedSourceId = document.querySelector('input[name="search-source"]:checked').value;
+    const sources = selectedSourceId === 'all'
+      ? FOOD_SEARCH_SOURCES
+      : FOOD_SEARCH_SOURCES.filter(source => source.id === selectedSourceId);
     searchStatusMsg.classList.remove('hidden');
-    searchStatusMsg.textContent = `Searching ${source === 'off' ? 'Open Food Facts (Packaged)' : 'USDA (Whole Foods)'}...`;
+    searchStatusMsg.classList.remove('search-warning');
+    searchStatusMsg.textContent = `Searching ${sources.map(source => source.label).join(' and ')}...`;
     searchResultsList.innerHTML = '';
     previewCard.classList.add('hidden');
 
-    try {
-      if (source === 'off') {
-        await performOFFSearch(query);
+    const outcomes = await Promise.allSettled(sources.map(source => source.search(query)));
+    const results = [];
+    const availableSources = [];
+    const failedSources = [];
+
+    outcomes.forEach((outcome, index) => {
+      const source = sources[index];
+      if (outcome.status === 'fulfilled') {
+        availableSources.push(source);
+        results.push(...outcome.value);
       } else {
-        await performUSDASearch(query);
+        failedSources.push(source);
+        console.warn(`${source.label} food search failed:`, outcome.reason);
       }
-    } catch (err) {
-      console.error('Search error:', err);
-      searchStatusMsg.textContent = 'Failed to fetch search results. Check network connection.';
+    });
+
+    renderFoodSearchResults(interleaveFoodSearchResults(results, sources));
+    if (failedSources.length > 0) {
+      searchStatusMsg.classList.add('search-warning');
+      const unavailableMessage = `${failedSources.map(source => source.label).join(' and ')} unavailable`;
+      const availableMessage = availableSources.length > 0
+        ? `; showing ${availableSources.map(source => source.label).join(' and ')} results`
+        : '; no results available';
+      searchStatusMsg.textContent = `${unavailableMessage}${availableMessage}.`;
+    } else {
+      searchStatusMsg.textContent = results.length > 0
+        ? `Found ${results.length} food results.`
+        : 'No foods found.';
     }
   });
 
@@ -1562,7 +1604,7 @@ function setupFoodSearch() {
     const p = Math.round(selectedSearchItem.protein100g * factor * 10) / 10;
     const c = Math.round(selectedSearchItem.carbs100g * factor * 10) / 10;
     const f = Math.round(selectedSearchItem.fat100g * factor * 10) / 10;
-    const displayName = `${selectedSearchItem.name} (${selectedSearchItem.source})`;
+    const displayName = `${selectedSearchItem.name} (${selectedSearchItem.sourceBadge})`;
 
     if (addFoodModalMode === 'mealBuilder') {
       currentMealIngredients.push({
@@ -1613,6 +1655,55 @@ function setupFoodSearch() {
   });
 }
 
+function interleaveFoodSearchResults(items, sources) {
+  const groups = sources.map(source => items.filter(item => item.source === source.id));
+  const positions = groups.map(() => 0);
+  const merged = [];
+  let hasResults = true;
+
+  while (hasResults) {
+    hasResults = false;
+    groups.forEach((group, index) => {
+      if (positions[index] < group.length) {
+        merged.push(group[positions[index]]);
+        positions[index]++;
+        hasResults = true;
+      }
+    });
+  }
+
+  return merged;
+}
+
+function renderFoodSearchResults(items) {
+  const searchResultsList = document.getElementById('search-results-list');
+  searchResultsList.innerHTML = '';
+
+  items.forEach(item => {
+    const itemEl = document.createElement('div');
+    itemEl.className = 'api-result-item';
+    itemEl.innerHTML = `
+      <div class="api-item-info">
+        <span class="api-item-title">${escapeHtml(item.name)} <span class="badge" style="background:#2563eb; color:white;">${escapeHtml(item.sourceBadge || item.sourceLabel)}</span></span>
+        <span class="api-item-sub">${escapeHtml(item.subtitle || item.sourceLabel)} • ${Math.round(item.cal100g)} kcal / 100g</span>
+      </div>
+    `;
+
+    itemEl.addEventListener('click', () => {
+      document.querySelectorAll('.api-result-item').forEach(result => result.classList.remove('selected'));
+      itemEl.classList.add('selected');
+      selectedSearchItem = { ...item };
+      document.getElementById('preview-item-title').textContent = item.name;
+      document.getElementById('preview-item-source-badge').textContent = item.sourceBadge || item.sourceLabel;
+      setFoodPreviewDefaults('preview-item', selectedSearchItem);
+      document.getElementById('search-item-preview').classList.remove('hidden');
+      updateSearchPreviewCalculations();
+    });
+
+    searchResultsList.appendChild(itemEl);
+  });
+}
+
 function setFoodPreviewDefaults(prefix, item) {
   document.getElementById(`${prefix}-quantity`).value = '100';
   document.getElementById(`${prefix}-unit`).value = 'g';
@@ -1635,44 +1726,30 @@ function parseServingGrams(servingText) {
   return match ? Number(match[1]) : null;
 }
 
-async function performOFFSearch(query) {
-  const searchStatusMsg = document.getElementById('search-status-msg');
-  const searchResultsList = document.getElementById('search-results-list');
+async function fetchFoodSearchJson(url) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15000);
+
+  try {
+    const response = await fetch(url, { signal: controller.signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return await response.json();
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error('Search request timed out');
+    throw error;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+async function searchOFFNormalizedFoods(query) {
   const userCountry = (appData.settings.country || 'United States').toLowerCase();
   const countrySlug = userCountry.replace(/\s+/g, '-');
-
-  // Use country regional subdomain (us.openfoodfacts.org / ca.openfoodfacts.org) for higher availability
   const subDomain = userCountry.includes('canada') ? 'ca' : 'us';
   const url = `https://${subDomain}.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(query)}&search_simple=1&action=process&json=1&page_size=25&user_agent=FitLogPWA/1.0`;
-
-  let res;
-  try {
-    res = await fetch(url);
-  } catch (netErr) {
-    console.warn('OFF network/CORS fetch failed:', netErr);
-    searchStatusMsg.textContent = 'Open Food Facts server error (503 Service Unavailable / CORS block). The public search server is currently rate-limiting requests.';
-    return;
-  }
-
-  if (!res.ok) {
-    console.warn(`OFF API HTTP Error: ${res.status} ${res.statusText}`);
-    searchStatusMsg.textContent = `Open Food Facts server error (${res.status} ${res.statusText || 'Service Unavailable'}).`;
-    return;
-  }
-
-  let data;
-  try {
-    data = await res.json();
-  } catch (parseErr) {
-    console.warn('OFF JSON parse failed:', parseErr);
-    searchStatusMsg.textContent = 'Invalid response received from Open Food Facts.';
-    return;
-  }
-
-  if (!data || !data.products || data.products.length === 0) {
-    console.log('OFF returned 0 products for query:', query);
-    searchStatusMsg.textContent = `No packaged items found on Open Food Facts for "${query}".`;
-    return;
+  const data = await fetchFoodSearchJson(url);
+  if (!data || !Array.isArray(data.products)) {
+    throw new Error('Invalid response from Open Food Facts');
   }
 
   // Filter products by country tags with flexible country matching
@@ -1684,15 +1761,9 @@ async function performOFFSearch(query) {
            (countrySlug === 'united-states' && (tagsStr.includes('us') || tagsStr.includes('usa') || tagsStr.includes('en:us') || tagsStr.includes('en:united-states')));
   });
 
-  if (products.length === 0) {
-    products = data.products.slice(0, 15);
-  } else {
-    products = products.slice(0, 15);
-  }
+  if (products.length === 0) products = data.products.slice(0, 15);
 
-  searchStatusMsg.textContent = `Found ${products.length} packaged results (OFF - ${appData.settings.country}):`;
-
-  products.forEach(prod => {
+  return products.slice(0, 15).map(prod => {
     const name = prod.product_name || prod.product_name_en || prod.abbreviated_product_name || prod.generic_name || prod.brands || 'Packaged Product';
     const brand = prod.brands || 'Open Food Facts';
     const nut = prod.nutriments || {};
@@ -1704,62 +1775,27 @@ async function performOFFSearch(query) {
     const servingGrams = parseServingGrams(prod.serving_size) || null;
     const densityGPerMl = Number.parseFloat(prod.density || nut.density || nut.density_value || nut['density_value']) || null;
 
-    const itemEl = document.createElement('div');
-    itemEl.className = 'api-result-item';
-    itemEl.innerHTML = `
-      <div class="api-item-info">
-        <span class="api-item-title">${escapeHtml(name)} <span class="badge" style="background:#2563eb; color:white;">OFF</span></span>
-        <span class="api-item-sub">${escapeHtml(brand)} • ${Math.round(cal100g)} kcal / 100g</span>
-      </div>
-    `;
-
-    itemEl.addEventListener('click', () => {
-      document.querySelectorAll('.api-result-item').forEach(i => i.classList.remove('selected'));
-      itemEl.classList.add('selected');
-      
-      selectedSearchItem = {
-        name,
-        source: 'OFF',
-        cal100g,
-        protein100g,
-        carbs100g,
-        fat100g,
-        servingGrams,
-        densityGPerMl
-      };
-
-      document.getElementById('preview-item-title').textContent = name;
-      document.getElementById('preview-item-source-badge').textContent = 'OFF';
-      setFoodPreviewDefaults('preview-item', selectedSearchItem);
-      document.getElementById('search-item-preview').classList.remove('hidden');
-      updateSearchPreviewCalculations();
-    });
-
-    searchResultsList.appendChild(itemEl);
+    return {
+      name,
+      subtitle: brand,
+      cal100g,
+      protein100g,
+      carbs100g,
+      fat100g,
+      servingGrams,
+      densityGPerMl
+    };
   });
 }
 
-async function performUSDASearch(query) {
-  const searchStatusMsg = document.getElementById('search-status-msg');
-  const searchResultsList = document.getElementById('search-results-list');
+async function searchUSDANormalizedFoods(query) {
   const apiKey = appData.settings.usdaApiKey || 'DEMO_KEY';
-
-  if (apiKey === 'DEMO_KEY') {
-    searchStatusMsg.innerHTML = `Using USDA DEMO_KEY. (You can add your free key in Settings tab). Searching...`;
-  }
-
   const url = `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${encodeURIComponent(apiKey)}&query=${encodeURIComponent(query)}&pageSize=15`;
-  const res = await fetch(url);
-  const data = await res.json();
+  const data = await fetchFoodSearchJson(url);
+  if (data && data.error) throw new Error(data.error.message || 'USDA search failed');
+  if (!data || !Array.isArray(data.foods)) throw new Error('Invalid response from USDA');
 
-  if (!data.foods || data.foods.length === 0) {
-    searchStatusMsg.textContent = 'No USDA whole foods found.';
-    return;
-  }
-
-  searchStatusMsg.textContent = `Found ${data.foods.length} whole food results (USDA):`;
-
-  data.foods.forEach(food => {
+  return data.foods.slice(0, 15).map(food => {
     const name = food.description || 'USDA Food Item';
     const category = food.foodCategory || food.brandOwner || 'Whole Food';
 
@@ -1785,38 +1821,16 @@ async function performUSDASearch(query) {
       });
     }
 
-    const itemEl = document.createElement('div');
-    itemEl.className = 'api-result-item';
-    itemEl.innerHTML = `
-      <div class="api-item-info">
-        <span class="api-item-title">${escapeHtml(name)} <span class="badge" style="background:#059669; color:white;">USDA</span></span>
-        <span class="api-item-sub">${escapeHtml(category)} • ${Math.round(cal100g)} kcal / 100g</span>
-      </div>
-    `;
-
-    itemEl.addEventListener('click', () => {
-      document.querySelectorAll('.api-result-item').forEach(i => i.classList.remove('selected'));
-      itemEl.classList.add('selected');
-
-      selectedSearchItem = {
-        name,
-        source: 'USDA',
-        cal100g,
-        protein100g,
-        carbs100g,
-        fat100g,
-        servingGrams,
-        densityGPerMl: null
-      };
-
-      document.getElementById('preview-item-title').textContent = name;
-      document.getElementById('preview-item-source-badge').textContent = 'USDA';
-      setFoodPreviewDefaults('preview-item', selectedSearchItem);
-      document.getElementById('search-item-preview').classList.remove('hidden');
-      updateSearchPreviewCalculations();
-    });
-
-    searchResultsList.appendChild(itemEl);
+    return {
+      name,
+      subtitle: category,
+      cal100g,
+      protein100g,
+      carbs100g,
+      fat100g,
+      servingGrams,
+      densityGPerMl: null
+    };
   });
 }
 
