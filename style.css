@@ -735,6 +735,7 @@ body {
 .gta-user-info {
   display: flex;
   flex-direction: column;
+  gap: 2px;
 }
 
 .gta-user-name {
@@ -748,6 +749,22 @@ body {
   font-size: 0.82rem;
   font-weight: 700;
   color: var(--primary);
+}
+
+.gta-user-weight {
+  width: fit-content;
+  margin-top: 4px;
+  padding: 4px 8px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-main);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.gta-user-weight.is-empty {
+  color: var(--text-muted);
 }
 
 .gta-user-avatar {
@@ -1553,6 +1570,50 @@ body {
   margin: 10px 0 0;
   padding-top: 8px;
   border-top: 1px solid var(--card-border);
+}
+
+.calendar-weight-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--card-border);
+  border-radius: 12px;
+  background: #09090b;
+  font-size: 0.85rem;
+}
+
+.calendar-weight-summary strong {
+  color: var(--text-main);
+}
+
+.calendar-weight-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.calendar-weight-form label {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.calendar-weight-input-row {
+  display: flex;
+  gap: 8px;
+}
+
+.calendar-weight-input-row input {
+  min-width: 0;
+  flex: 1;
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  background: var(--bg-dark);
+  color: var(--text-main);
+  padding: 9px 10px;
+  font: inherit;
 }
 
 #selected-day-log {

@@ -14,8 +14,10 @@ const defaultData = {
     name: 'Jason'
   },
   profile: {
-    avatarDataUrl: ''
+    avatarDataUrl: '',
+    currentWeightLbs: null
   },
+  weightLogs: {},
   schedule: {
     preset: '5on2off',
     daysOn: 5,
@@ -65,7 +67,8 @@ const defaultData = {
 
 let appData = {
   ...defaultData,
-  profile: { ...defaultData.profile },
+  profile: normalizeProfileData(defaultData.profile),
+  weightLogs: normalizeWeightLogs(defaultData.weightLogs),
   caloriePlan: normalizeCaloriePlan(defaultData.caloriePlan),
   pushPull: normalizePushPullData(defaultData.pushPull)
 };
@@ -73,6 +76,7 @@ let currentDateStr = getTodayDateStr();
 let pendingCalorieAdjustment = null;
 let lastWeeklyCheckInMessage = '';
 let displayedGoalWeightUnit = 'lbs';
+let dailyWeightSnapshotTimer = null;
 
 // Modal & Selection State
 let addFoodModalMode = 'dailyLog'; // 'dailyLog' | 'mealBuilder'
@@ -124,6 +128,11 @@ let cycleDraftStates = {};
 // --- Initialization ---
 document.addEventListener('DOMContentLoaded', async () => {
   loadData();
+  const weightsMigrated = migrateWeightCheckInsToDailyLogs();
+  const profileWeightSynced = syncProfileCurrentWeight();
+  if (weightsMigrated || profileWeightSynced) saveData();
+  ensureTodayWeightSnapshot();
+  scheduleNextDailyWeightSnapshot();
   initDate();
   setupTabNavigation();
   setupDateControls();
@@ -152,6 +161,8 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     stopExerciseAnimation();
   } else {
+    if (ensureTodayWeightSnapshot()) renderAll();
+    scheduleNextDailyWeightSnapshot();
     if (restTimerEndTime) {
       updateRestTimerDisplay();
     }
@@ -223,6 +234,28 @@ function normalizeCaloriePlan(data) {
   };
 }
 
+function normalizeProfileData(data) {
+  const profile = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  const currentWeightLbs = Number(profile.currentWeightLbs);
+  return {
+    ...defaultData.profile,
+    ...profile,
+    currentWeightLbs: Number.isFinite(currentWeightLbs) && currentWeightLbs > 0 ? currentWeightLbs : null
+  };
+}
+
+function normalizeWeightLogs(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
+  const weightLogs = {};
+  Object.keys(data).forEach(date => {
+    const weightLbs = Number(data[date]);
+    if (Number.isFinite(getUtcDayNumber(date)) && Number.isFinite(weightLbs) && weightLbs > 0) {
+      weightLogs[date] = weightLbs;
+    }
+  });
+  return weightLogs;
+}
+
 function normalizeRoutineTrackingModes(routines) {
   (routines || []).forEach(routine => {
     (routine.exercises || []).forEach(exercise => {
@@ -273,10 +306,8 @@ function loadData() {
       const parsed = JSON.parse(raw);
       appData = {
         user: { ...defaultData.user, ...(parsed.user || {}) },
-        profile: {
-          ...defaultData.profile,
-          ...(parsed.profile && typeof parsed.profile === 'object' && !Array.isArray(parsed.profile) ? parsed.profile : {})
-        },
+        profile: normalizeProfileData(parsed.profile),
+        weightLogs: normalizeWeightLogs(parsed.weightLogs),
         schedule: { ...defaultData.schedule, ...(parsed.schedule || {}) },
         caloriePlan: normalizeCaloriePlan(parsed.caloriePlan),
         targets: { ...defaultData.targets, ...parsed.targets },
@@ -307,7 +338,8 @@ function loadData() {
     } else {
       appData = {
         ...defaultData,
-        profile: { ...defaultData.profile },
+        profile: normalizeProfileData(defaultData.profile),
+        weightLogs: normalizeWeightLogs(defaultData.weightLogs),
         caloriePlan: normalizeCaloriePlan(defaultData.caloriePlan),
         pushPull: normalizePushPullData(defaultData.pushPull)
       };
@@ -317,7 +349,8 @@ function loadData() {
     console.error('Failed to load local storage data:', e);
     appData = {
       ...defaultData,
-      profile: { ...defaultData.profile },
+      profile: normalizeProfileData(defaultData.profile),
+      weightLogs: normalizeWeightLogs(defaultData.weightLogs),
       caloriePlan: normalizeCaloriePlan(defaultData.caloriePlan),
       pushPull: normalizePushPullData(defaultData.pushPull)
     };
@@ -474,6 +507,7 @@ function switchTab(targetTabId) {
 
 // --- Render Functions ---
 function renderAll() {
+  ensureTodayWeightSnapshot();
   renderHomeDashboard();
   renderDateDisplay();
   renderDashboard();
@@ -496,6 +530,7 @@ function renderHomeDashboard() {
   const nameEl = document.getElementById('home-user-name');
   if (nameEl) nameEl.textContent = user.name || 'Jason';
   renderProfileAvatar();
+  renderCurrentWeightBadge();
 
   const scheduleStatus = getScheduleStatusForDate(currentDateStr);
   const cycleSummary = getCurrentCycleWorkoutSummary(currentDateStr);
@@ -652,6 +687,11 @@ function weightFromLbs(weightLbs, unit) {
   return unit === 'kg' ? weightLbs * 0.45359237 : weightLbs;
 }
 
+function formatWeightDisplay(weightLbs, unit = appData.caloriePlan.weightUnit) {
+  const displayUnit = unit === 'kg' ? 'kg' : 'lb';
+  return `${weightFromLbs(weightLbs, unit).toFixed(1)} ${displayUnit}`;
+}
+
 function getLatestWeightEntry() {
   const entries = appData.caloriePlan.weightEntries || {};
   const dates = Object.keys(entries).sort().reverse();
@@ -664,14 +704,107 @@ function getLatestWeightEntry() {
   return null;
 }
 
-function getCurrentGoalWeightLbs() {
+function getLatestWeightLogEntry() {
+  const dates = Object.keys(appData.weightLogs || {}).sort().reverse();
+  for (const date of dates) {
+    const weightLbs = Number(appData.weightLogs[date]);
+    if (Number.isFinite(getUtcDayNumber(date)) && Number.isFinite(weightLbs) && weightLbs > 0) {
+      return { date, weightLbs };
+    }
+  }
+  return null;
+}
+
+function getLatestLoggedWeightEntry() {
+  const dailyEntry = getLatestWeightLogEntry();
+  const checkInEntry = getLatestWeightEntry();
+  if (dailyEntry && checkInEntry) {
+    return dailyEntry.date >= checkInEntry.date ? dailyEntry : checkInEntry;
+  }
+  return dailyEntry || checkInEntry;
+}
+
+function getLatestKnownWeightLbs() {
+  const latestLoggedEntry = getLatestLoggedWeightEntry();
+  if (latestLoggedEntry) return latestLoggedEntry.weightLbs;
+
+  const profileWeightLbs = Number(appData.profile && appData.profile.currentWeightLbs);
+  if (Number.isFinite(profileWeightLbs) && profileWeightLbs > 0) return profileWeightLbs;
   const plan = appData.caloriePlan;
-  const latestEntry = getLatestWeightEntry();
-  if (latestEntry) return latestEntry.weightLbs;
   if (Number.isFinite(plan.currentWeightLbs) && plan.currentWeightLbs > 0) return plan.currentWeightLbs;
   return plan.bmr && Number.isFinite(plan.bmr.weightLbs) && plan.bmr.weightLbs > 0
     ? plan.bmr.weightLbs
     : null;
+}
+
+function syncProfileCurrentWeight() {
+  const latestLoggedEntry = getLatestLoggedWeightEntry();
+  if (!latestLoggedEntry || appData.profile.currentWeightLbs === latestLoggedEntry.weightLbs) return false;
+  appData.profile.currentWeightLbs = latestLoggedEntry.weightLbs;
+  return true;
+}
+
+function getWeightForDate(dateStr) {
+  const weightLog = Number(appData.weightLogs[dateStr]);
+  if (Number.isFinite(weightLog) && weightLog > 0) return weightLog;
+  const checkIn = appData.caloriePlan.weightEntries[dateStr];
+  const checkInWeight = Number(checkIn && checkIn.weightLbs);
+  return Number.isFinite(checkInWeight) && checkInWeight > 0 ? checkInWeight : null;
+}
+
+function migrateWeightCheckInsToDailyLogs() {
+  const entries = appData.caloriePlan.weightEntries || {};
+  let migrated = false;
+  Object.keys(entries).forEach(date => {
+    const existingWeight = Number(appData.weightLogs[date]);
+    if (!Number.isFinite(getUtcDayNumber(date)) ||
+        (Number.isFinite(existingWeight) && existingWeight > 0)) return;
+    const weightLbs = Number(entries[date] && entries[date].weightLbs);
+    if (Number.isFinite(weightLbs) && weightLbs > 0) {
+      appData.weightLogs[date] = weightLbs;
+      migrated = true;
+    }
+  });
+  return migrated;
+}
+
+function ensureTodayWeightSnapshot() {
+  const today = getTodayDateStr();
+  if (Number.isFinite(Number(appData.weightLogs[today])) && Number(appData.weightLogs[today]) > 0) return false;
+  const latestWeightLbs = getLatestKnownWeightLbs();
+  if (!Number.isFinite(latestWeightLbs) || latestWeightLbs <= 0) return false;
+  appData.weightLogs[today] = latestWeightLbs;
+  saveData();
+  return true;
+}
+
+function scheduleNextDailyWeightSnapshot() {
+  if (dailyWeightSnapshotTimer !== null) window.clearTimeout(dailyWeightSnapshotTimer);
+  const now = new Date();
+  const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  dailyWeightSnapshotTimer = window.setTimeout(() => {
+    if (ensureTodayWeightSnapshot()) renderAll();
+    scheduleNextDailyWeightSnapshot();
+  }, Math.max(1000, nextMidnight.getTime() - now.getTime()));
+}
+
+function saveTodaysWeight(weight, unit, persist = true) {
+  const numericWeight = Number(weight);
+  if (!Number.isFinite(numericWeight) || numericWeight <= 0) return false;
+  const today = getTodayDateStr();
+  const weightLbs = weightToLbs(numericWeight, unit);
+  appData.weightLogs[today] = weightLbs;
+  appData.profile.currentWeightLbs = weightLbs;
+  appData.caloriePlan.currentWeightLbs = weightLbs;
+  appData.caloriePlan.weightEntries[today] = { weight: numericWeight, unit, weightLbs };
+  if (appData.caloriePlan.bmr) appData.caloriePlan.bmr.weightLbs = weightLbs;
+  appData.targets.calories = getDailyCalorieTarget(currentDateStr);
+  if (persist) saveData();
+  return true;
+}
+
+function getCurrentGoalWeightLbs() {
+  return getLatestKnownWeightLbs();
 }
 
 function calculateGoalPlanMetrics(currentWeightLbs, goalWeightLbs, timeframeWeeks) {
@@ -1280,6 +1413,23 @@ function renderProfileAvatar() {
   if (removeButton) removeButton.classList.toggle('hidden', !avatarDataUrl);
 }
 
+function renderCurrentWeightBadge() {
+  const badge = document.getElementById('home-current-weight');
+  if (!badge) return;
+  const currentWeightLbs = getCurrentGoalWeightLbs();
+  if (!Number.isFinite(currentWeightLbs) || currentWeightLbs <= 0) {
+    badge.textContent = 'Current weight not set';
+    badge.classList.add('is-empty');
+    return;
+  }
+  const goalWeightLbs = appData.caloriePlan.goalWeightLbs;
+  const goalLabel = Number.isFinite(goalWeightLbs) && goalWeightLbs > 0
+    ? ` / ${formatWeightDisplay(goalWeightLbs)} goal`
+    : '';
+  badge.textContent = `Weight ${formatWeightDisplay(currentWeightLbs)}${goalLabel}`;
+  badge.classList.remove('is-empty');
+}
+
 // --- CRUD Actions ---
 function deleteFoodEntry(id) {
   if (!appData.logs[currentDateStr]) return;
@@ -1375,6 +1525,8 @@ function setupFormsAndCalculators() {
     const currentWeightLbs = latestWeightEntry ? latestWeightEntry.weightLbs : enteredWeightLbs;
     const plan = appData.caloriePlan;
     plan.currentWeightLbs = currentWeightLbs;
+    appData.profile.currentWeightLbs = currentWeightLbs;
+    appData.weightLogs[getTodayDateStr()] = currentWeightLbs;
     plan.activityMode = document.getElementById('calc-activity-mode').value === 'calendar' ? 'calendar' : 'manual';
     plan.dailyTargetMode = document.querySelector('input[name="calorie-distribution"]:checked').value;
     plan.bmr = {
@@ -1507,6 +1659,8 @@ function setupCaloriePlanControls() {
     plan.currentWeightLbs = latestWeightEntry ? latestWeightEntry.weightLbs : weightToLbs(currentValue, unit);
     plan.goalWeightLbs = weightToLbs(goalValue, unit);
     plan.timeframeWeeks = weeks;
+    appData.profile.currentWeightLbs = plan.currentWeightLbs;
+    appData.weightLogs[getTodayDateStr()] = plan.currentWeightLbs;
     plan.useManualGoalOffset = document.getElementById('manual-goal-offset-toggle').checked;
     plan.manualGoalOffset = Number(document.getElementById('manual-goal-offset').value) || 0;
     if (plan.bmr) plan.bmr.weightLbs = plan.currentWeightLbs;
@@ -1541,11 +1695,11 @@ function runWeeklyCheckIn() {
     return;
   }
 
-  const weightLbs = weightToLbs(rawWeight, unit);
   const today = getTodayDateStr();
-  appData.caloriePlan.weightEntries[today] = { weight: rawWeight, unit, weightLbs };
-  appData.caloriePlan.currentWeightLbs = weightLbs;
-  if (appData.caloriePlan.bmr) appData.caloriePlan.bmr.weightLbs = weightLbs;
+  if (!saveTodaysWeight(rawWeight, unit, false)) {
+    showToast('Enter a valid weigh-in.');
+    return;
+  }
   pendingCalorieAdjustment = null;
 
   const trend = getWeeklyWeightTrend();
@@ -1821,10 +1975,8 @@ function setupBackupHandlers() {
 
         appData = {
           user: { ...defaultData.user, ...(imported.user || {}) },
-          profile: {
-            ...defaultData.profile,
-            ...(imported.profile && typeof imported.profile === 'object' && !Array.isArray(imported.profile) ? imported.profile : {})
-          },
+          profile: normalizeProfileData(imported.profile),
+          weightLogs: normalizeWeightLogs(imported.weightLogs),
           schedule: { ...defaultData.schedule, ...(imported.schedule || {}) },
           caloriePlan: normalizeCaloriePlan(imported.caloriePlan),
           targets: { ...defaultData.targets, ...imported.targets },
@@ -1841,6 +1993,9 @@ function setupBackupHandlers() {
         };
 
         normalizeRoutineTrackingModes(appData.routines);
+        migrateWeightCheckInsToDailyLogs();
+        syncProfileCurrentWeight();
+        ensureTodayWeightSnapshot();
 
         saveData();
         renderAll();
@@ -4465,6 +4620,43 @@ function showDayLog(dateKey) {
     nutHtml += `<p class="section-desc" style="font-style: italic; margin: 4px 0;">No nutrition logged for this date.</p>`;
   }
   nutSection.innerHTML = nutHtml;
+  const loggedWeight = getWeightForDate(dateKey);
+  if (loggedWeight !== null || dateKey === getTodayDateStr()) {
+    const weightSummary = document.createElement('div');
+    weightSummary.className = 'calendar-weight-summary';
+    const weightText = document.createElement('strong');
+    weightText.textContent = loggedWeight !== null
+      ? `Weight: ${formatWeightDisplay(loggedWeight)}`
+      : 'Weight: Not recorded';
+    weightSummary.appendChild(weightText);
+
+    if (dateKey === getTodayDateStr()) {
+      const unit = appData.caloriePlan.weightUnit;
+      const form = document.createElement('form');
+      form.className = 'calendar-weight-form';
+      form.innerHTML = `
+        <label for="calendar-weight-input">Update today's weight (${unit})</label>
+        <div class="calendar-weight-input-row">
+          <input type="number" id="calendar-weight-input" min="1" step="0.1" value="${loggedWeight !== null ? weightFromLbs(loggedWeight, unit).toFixed(1) : ''}" required>
+          <button type="submit" class="btn btn-secondary btn-sm">Save Weight</button>
+        </div>
+      `;
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        const weightInput = form.querySelector('#calendar-weight-input');
+        if (!saveTodaysWeight(weightInput.value, appData.caloriePlan.weightUnit)) {
+          showToast('Enter a valid weight.');
+          return;
+        }
+        renderAll();
+        showDayLog(dateKey);
+        showToast('Current weight saved');
+      });
+      weightSummary.appendChild(form);
+    }
+
+    nutSection.appendChild(weightSummary);
+  }
   contentEl.appendChild(nutSection);
 
   // 2. WORKOUT SUMMARY
