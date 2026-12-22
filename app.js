@@ -138,6 +138,20 @@ function normalizePushPullData(data) {
   };
 }
 
+function normalizeRoutineTrackingModes(routines) {
+  (routines || []).forEach(routine => {
+    (routine.exercises || []).forEach(exercise => {
+      exercise.trackingMode = exercise.trackingMode === 'time_distance'
+        ? 'time_distance'
+        : 'weight_reps';
+      if (exercise.trackingMode === 'time_distance' &&
+          !['m', 'km'].includes(exercise.distanceUnit)) {
+        exercise.distanceUnit = 'km';
+      }
+    });
+  });
+}
+
 // Format date string for user friendly display
 function getFriendlyDateLabel(dateStr) {
   const today = getTodayDateStr();
@@ -199,6 +213,7 @@ function loadData() {
           }
         });
       }
+      normalizeRoutineTrackingModes(appData.routines);
     } else {
       appData = { ...defaultData, pushPull: normalizePushPullData(defaultData.pushPull) };
       saveData();
@@ -1155,6 +1170,8 @@ function setupBackupHandlers() {
           logs: imported.logs || {},
           pushPull: normalizePushPullData(imported.pushPull)
         };
+
+        normalizeRoutineTrackingModes(appData.routines);
 
         saveData();
         renderAll();
@@ -2129,7 +2146,119 @@ function stopExerciseAnimation() {
 // Global Exercise Stats Engine
 function getExerciseStats(exerciseId) {
   if (!appData.exerciseStats) appData.exerciseStats = {};
-  return appData.exerciseStats[exerciseId] || { lastSession: 'None', maxWeight: 0, bestSet: 'None' };
+  return {
+    lastSession: 'None',
+    maxWeight: 0,
+    bestSet: 'None',
+    ...(appData.exerciseStats[exerciseId] || {})
+  };
+}
+
+function formatTimeDistancePace(distance, timeSeconds, unit) {
+  const distanceValue = Number(distance);
+  const timeValue = Number(timeSeconds);
+  if (!Number.isFinite(distanceValue) || distanceValue <= 0 ||
+      !Number.isFinite(timeValue) || timeValue <= 0) return '';
+
+  if (unit === 'm') {
+    return `${(distanceValue / timeValue).toFixed(2)} m/s`;
+  }
+
+  return `${formatSetTime(Math.round(timeValue / distanceValue))} /km`;
+}
+
+function formatSetTime(totalSeconds) {
+  const total = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const minutes = Math.floor(total / 60);
+  const seconds = String(total % 60).padStart(2, '0');
+  return `${minutes}:${seconds}`;
+}
+
+function formatDistanceLabel(distance, unit) {
+  const value = Number(distance) || 0;
+  return unit === 'm'
+    ? `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(value)} m`
+    : `${value.toFixed(1)} km`;
+}
+
+function formatTimeDistanceSet(set, unit) {
+  const distance = Number(set.distance) || 0;
+  const timeSeconds = Number(set.timeSeconds) || 0;
+  const distanceLabel = formatDistanceLabel(distance, unit);
+  const pace = formatTimeDistancePace(distance, timeSeconds, unit);
+  return `${distanceLabel} • ${formatSetTime(timeSeconds)}${pace ? ` (${pace})` : ''}`;
+}
+
+function formatWorkoutSet(exercise, set) {
+  if (exercise.trackingMode === 'time_distance') {
+    return formatTimeDistanceSet(set, exercise.distanceUnit === 'm' ? 'm' : 'km');
+  }
+  return `${set.weight ?? ''}lbs x ${set.reps ?? ''}`;
+}
+
+function formatWorkoutSessionOverview(session, separator) {
+  const hasStrengthSets = (session.exercises || []).some(exercise =>
+    (exercise.trackingMode || 'weight_reps') === 'weight_reps' &&
+    (exercise.sets || []).length > 0
+  );
+  return `Duration: ${session.durationStr}${hasStrengthSets ? ` ${separator} Vol: ${session.totalVolume} lbs` : ''}`;
+}
+
+function updateTimeDistanceExerciseStats(exerciseId, completedSets, unit) {
+  const validSets = completedSets.filter(set =>
+    Number(set.distance) > 0 && Number(set.timeSeconds) > 0
+  );
+  if (validSets.length === 0) return;
+  if (!appData.exerciseStats) appData.exerciseStats = {};
+
+  const previous = appData.exerciseStats[exerciseId] || {};
+  const previousStats = previous.timeDistanceStats || {};
+  let longestDistanceMeters = Number(previousStats.longestDistanceMeters) || 0;
+  let bestPaceSecondsPerKm = Number(previousStats.bestPaceSecondsPerKm) || 0;
+
+  validSets.forEach(set => {
+    const distance = Number(set.distance);
+    const timeSeconds = Number(set.timeSeconds);
+    const distanceMeters = unit === 'km' ? distance * 1000 : distance;
+    const paceSecondsPerKm = timeSeconds / (distanceMeters / 1000);
+    longestDistanceMeters = Math.max(longestDistanceMeters, distanceMeters);
+    if (!bestPaceSecondsPerKm || paceSecondsPerKm < bestPaceSecondsPerKm) {
+      bestPaceSecondsPerKm = paceSecondsPerKm;
+    }
+  });
+
+  const lastSet = validSets[validSets.length - 1];
+  appData.exerciseStats[exerciseId] = {
+    ...previous,
+    timeDistanceStats: {
+      ...previousStats,
+      lastDistance: Number(lastSet.distance),
+      lastTimeSeconds: Number(lastSet.timeSeconds),
+      lastDistanceUnit: unit,
+      lastSetSummaries: validSets.map(set => formatTimeDistanceSet(set, unit)),
+      longestDistanceMeters,
+      bestPaceSecondsPerKm
+    }
+  };
+}
+
+function getTimeDistanceStatsSummary(stats, unit) {
+  const timeStats = stats.timeDistanceStats;
+  if (!timeStats) return 'No time/distance records yet';
+
+  const lastDistance = Number(timeStats.lastDistance) || 0;
+  const lastTimeSeconds = Number(timeStats.lastTimeSeconds) || 0;
+  const lastUnit = timeStats.lastDistanceUnit === 'm' ? 'm' : 'km';
+  const longestDistanceMeters = Number(timeStats.longestDistanceMeters) || 0;
+  const longestDistance = unit === 'km' ? longestDistanceMeters / 1000 : longestDistanceMeters;
+  const bestPaceSecondsPerKm = Number(timeStats.bestPaceSecondsPerKm) || 0;
+  const bestPace = bestPaceSecondsPerKm
+    ? (unit === 'm'
+      ? `${(1000 / bestPaceSecondsPerKm).toFixed(2)} m/s`
+      : `${formatSetTime(Math.round(bestPaceSecondsPerKm))} /km`)
+    : 'None';
+
+  return `Last: ${formatTimeDistanceSet({ distance: lastDistance, timeSeconds: lastTimeSeconds }, lastUnit)} | Longest: ${formatDistanceLabel(longestDistance, unit)} | Best: ${bestPace}`;
 }
 
 function updateExerciseStats(exerciseId, completedSets) {
@@ -2159,6 +2288,7 @@ function updateExerciseStats(exerciseId, completedSets) {
   const prev = appData.exerciseStats[exerciseId] || {};
 
   appData.exerciseStats[exerciseId] = {
+    ...prev,
     lastSession: lastSummary,
     maxWeight: Math.max(prev.maxWeight || 0, maxW),
     bestSet: bestVal > (prev.bestVal || 0) ? bestSetStr : (prev.bestSet || bestSetStr),
@@ -2213,6 +2343,8 @@ function setupWorkoutHandlers() {
         exerciseId: selectedEx.id,
         name: selectedEx.name,
         restSeconds: 90,
+        trackingMode: 'weight_reps',
+        distanceUnit: 'km',
         sets: [
           { setNum: 1, weight: '', reps: '', completed: false },
           { setNum: 2, weight: '', reps: '', completed: false },
@@ -2268,7 +2400,8 @@ function setupWorkoutHandlers() {
       currentEditingRoutineExercises.push({
         exerciseId: selectedEx.id,
         targetSets: 3,
-        restSeconds: 90
+        restSeconds: 90,
+        trackingMode: 'weight_reps'
       });
       renderRoutineEditorExercisesList();
     });
@@ -2464,7 +2597,11 @@ function openRoutineEditor(routineId = null) {
       currentEditingRoutineExercises = routine.exercises ? routine.exercises.map(ex => ({
         exerciseId: ex.exerciseId,
         targetSets: ex.targetSets || 3,
-        restSeconds: ex.restSeconds !== undefined ? ex.restSeconds : 90
+        restSeconds: ex.restSeconds !== undefined ? ex.restSeconds : 90,
+        trackingMode: ex.trackingMode === 'time_distance' ? 'time_distance' : 'weight_reps',
+        ...(ex.trackingMode === 'time_distance'
+          ? { distanceUnit: ex.distanceUnit === 'm' ? 'm' : 'km' }
+          : {})
       })) : [];
     }
   } else {
@@ -2485,11 +2622,13 @@ function renderRoutineEditorExercisesList() {
   currentEditingRoutineExercises.forEach((item, idx) => {
     const exObj = getExerciseById(item.exerciseId);
     const li = document.createElement('li');
-    li.className = 'food-item';
+    li.className = 'food-item routine-exercise-item';
 
     const currentRest = parseRestSeconds(item.restSeconds);
     const stdOptions = [60, 90, 120, 180];
     const isCustom = currentRest !== null && !stdOptions.includes(currentRest);
+    const trackingMode = item.trackingMode === 'time_distance' ? 'time_distance' : 'weight_reps';
+    const distanceUnit = item.distanceUnit === 'm' ? 'm' : 'km';
 
     li.innerHTML = `
       <div class="food-details" style="flex: 1; min-width: 120px;">
@@ -2520,6 +2659,18 @@ function renderRoutineEditorExercisesList() {
           </svg>
         </button>
       </div>
+      <div class="exercise-tracking-controls">
+        <div class="exercise-mode-toggle" role="group" aria-label="Exercise tracking mode">
+          <button type="button" class="exercise-mode-btn ${trackingMode === 'weight_reps' ? 'selected' : ''}" data-mode="weight_reps">Weight &amp; Reps</button>
+          <button type="button" class="exercise-mode-btn ${trackingMode === 'time_distance' ? 'selected' : ''}" data-mode="time_distance">Time &amp; Distance</button>
+        </div>
+        ${trackingMode === 'time_distance' ? `
+          <div class="exercise-unit-toggle" role="group" aria-label="Distance unit">
+            <button type="button" class="exercise-unit-btn ${distanceUnit === 'm' ? 'selected' : ''}" data-unit="m">m</button>
+            <button type="button" class="exercise-unit-btn ${distanceUnit === 'km' ? 'selected' : ''}" data-unit="km">km</button>
+          </div>
+        ` : ''}
+      </div>
     `;
 
     li.querySelector('.sets-count-input').addEventListener('input', (e) => {
@@ -2543,6 +2694,21 @@ function renderRoutineEditorExercisesList() {
       } else {
         item.restSeconds = parseInt(val, 10);
       }
+    });
+
+    li.querySelectorAll('.exercise-mode-btn').forEach(button => {
+      button.addEventListener('click', () => {
+        item.trackingMode = button.dataset.mode;
+        if (!item.distanceUnit) item.distanceUnit = 'km';
+        renderRoutineEditorExercisesList();
+      });
+    });
+
+    li.querySelectorAll('.exercise-unit-btn').forEach(button => {
+      button.addEventListener('click', () => {
+        item.distanceUnit = button.dataset.unit;
+        renderRoutineEditorExercisesList();
+      });
     });
 
     li.querySelector('.remove-ex-btn').addEventListener('click', () => {
@@ -2621,12 +2787,17 @@ function renderExercisePickerList() {
 }
 
 // --- Exercise Detail Modal ---
-function openExerciseDetailModal(exerciseId) {
+function openExerciseDetailModal(exerciseId, trackingMode = 'weight_reps', distanceUnit = 'km') {
   const ex = getExerciseById(exerciseId);
   document.getElementById('exercise-detail-title').textContent = ex.name;
 
   const bodyEl = document.getElementById('exercise-detail-body');
   const stats = getExerciseStats(exerciseId);
+  const personalRecords = trackingMode === 'time_distance'
+    ? `<h4 style="font-size: 0.85rem; color: var(--text-muted);">Time &amp; Distance Records</h4>
+      <div style="font-size: 0.85rem; font-weight: 700; margin-top: 4px;">${escapeHtml(getTimeDistanceStatsSummary(stats, distanceUnit))}</div>`
+    : `<h4 style="font-size: 0.85rem; color: var(--text-muted);">Personal Records</h4>
+      <div style="font-size: 0.85rem; font-weight: 700; margin-top: 4px;">Max Weight: ${stats.maxWeight} lbs | Best Set: ${stats.bestSet}</div>`;
 
   // Format muscle names for display text
   const primaryNames = (ex.primary_muscles || []).map(formatMuscleName).join(', ');
@@ -2663,10 +2834,7 @@ function openExerciseDetailModal(exerciseId) {
     </div>
 
     <div class="card" style="background: #09090b; padding: 10px;">
-      <h4 style="font-size: 0.85rem; color: var(--text-muted);">Personal Records</h4>
-      <div style="font-size: 0.85rem; font-weight: 700; margin-top: 4px;">
-        Max Weight: ${stats.maxWeight} lbs | Best Set: ${stats.bestSet}
-      </div>
+      ${personalRecords}
     </div>
 
     ${ex.instructions && ex.instructions.length > 0 ? `
@@ -2695,14 +2863,19 @@ function startWorkout(routineId = null) {
       initialExercises = (rt.exercises || []).map(item => {
         const exObj = getExerciseById(item.exerciseId);
         const targetSetsCount = Number(item.targetSets) || 3;
+        const trackingMode = item.trackingMode === 'time_distance' ? 'time_distance' : 'weight_reps';
         const sets = [];
         for (let i = 1; i <= targetSetsCount; i++) {
-          sets.push({ setNum: i, weight: '', reps: '', completed: false });
+          sets.push(trackingMode === 'time_distance'
+            ? { setNum: i, distance: '', timeSeconds: '', completed: false }
+            : { setNum: i, weight: '', reps: '', completed: false });
         }
         return {
           exerciseId: item.exerciseId,
           name: exObj.name,
           restSeconds: item.restSeconds !== undefined ? item.restSeconds : 90,
+          trackingMode,
+          distanceUnit: item.distanceUnit === 'm' ? 'm' : 'km',
           sets
         };
       });
@@ -2764,6 +2937,88 @@ function renderActiveWorkout() {
     const card = document.createElement('div');
     card.className = 'active-exercise-card';
     const stats = getExerciseStats(exItem.exerciseId);
+    const trackingMode = exItem.trackingMode === 'time_distance' ? 'time_distance' : 'weight_reps';
+    const distanceUnit = exItem.distanceUnit === 'm' ? 'm' : 'km';
+    const statsSummary = trackingMode === 'time_distance'
+      ? getTimeDistanceStatsSummary(stats, distanceUnit)
+      : `Max: ${stats.maxWeight} lbs | Best: ${stats.bestSet}`;
+    const setTableHtml = trackingMode === 'time_distance' ? `
+      <table class="set-table time-distance-set-table">
+        <thead>
+          <tr>
+            <th>Set</th>
+            <th>Last</th>
+            <th>Distance (${distanceUnit})</th>
+            <th>Time</th>
+            <th>Pace</th>
+            <th>✓</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${exItem.sets.map((set, setIdx) => {
+            const hasTime = set.timeSeconds !== '' && set.timeSeconds !== undefined && set.timeSeconds !== null;
+            const timeValue = Number(set.timeSeconds) || 0;
+            const minutes = hasTime ? Math.floor(timeValue / 60) : '';
+            const seconds = hasTime ? timeValue % 60 : '';
+            const lastSummary = (stats.timeDistanceStats?.lastSetSummaries || [])[setIdx] || '-';
+            const pace = formatTimeDistancePace(set.distance, set.timeSeconds, distanceUnit);
+            return `
+              <tr class="set-row ${set.completed ? 'completed-set' : ''}">
+                <td class="set-num-badge">${set.setNum}</td>
+                <td class="set-last-value">${escapeHtml(lastSummary)}</td>
+                <td>
+                  <input type="number" min="0" step="0.1" inputmode="decimal" class="form-group input set-input set-distance-input" data-set="${setIdx}" value="${set.distance ?? ''}" aria-label="Distance in ${distanceUnit}">
+                </td>
+                <td>
+                  <div class="set-time-inputs">
+                    <input type="number" min="0" inputmode="numeric" class="form-group input set-input set-time-min-input" data-set="${setIdx}" value="${minutes}" aria-label="Minutes">
+                    <span>:</span>
+                    <input type="number" min="0" max="59" inputmode="numeric" class="form-group input set-input set-time-sec-input" data-set="${setIdx}" value="${seconds}" aria-label="Seconds">
+                  </div>
+                </td>
+                <td><span class="set-pace-display" data-set="${setIdx}">${pace || '—'}</span></td>
+                <td>
+                  <button class="set-check-btn ${set.completed ? 'checked' : ''}" data-ex="${exIdx}" data-set="${setIdx}">
+                    ${set.completed ? '✓' : ''}
+                  </button>
+                </td>
+              </tr>
+            `;
+          }).join('')}
+        </tbody>
+      </table>
+    ` : `
+      <table class="set-table">
+        <thead>
+          <tr>
+            <th>Set</th>
+            <th>Last</th>
+            <th>Lbs</th>
+            <th>Reps</th>
+            <th>✓</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${exItem.sets.map((set, setIdx) => `
+            <tr class="set-row ${set.completed ? 'completed-set' : ''}">
+              <td class="set-num-badge">${set.setNum}</td>
+              <td style="font-size: 0.75rem; color: var(--text-muted);">${stats.lastSession.split(',')[setIdx] || '-'}</td>
+              <td>
+                <input type="number" class="form-group input set-input set-weight-input" data-ex="${exIdx}" data-set="${setIdx}" value="${set.weight ?? ''}" placeholder="135">
+              </td>
+              <td>
+                <input type="number" class="form-group input set-input set-reps-input" data-ex="${exIdx}" data-set="${setIdx}" value="${set.reps ?? ''}" placeholder="10">
+              </td>
+              <td>
+                <button class="set-check-btn ${set.completed ? 'checked' : ''}" data-ex="${exIdx}" data-set="${setIdx}">
+                  ${set.completed ? '✓' : ''}
+                </button>
+              </td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    `;
 
     const currentRest = parseRestSeconds(exItem.restSeconds);
     const stdOptions = [60, 90, 120, 180];
@@ -2775,7 +3030,7 @@ function renderActiveWorkout() {
           <span class="exercise-title-clickable" data-id="${exItem.exerciseId}">
             ${escapeHtml(exItem.name)} ℹ️
           </span>
-          <span class="exercise-stats-sub">Max: ${stats.maxWeight} lbs | Best: ${stats.bestSet}</span>
+          <span class="exercise-stats-sub">${escapeHtml(statsSummary)}</span>
         </div>
         <div style="display: flex; align-items: center; gap: 6px;">
           <button type="button" class="btn btn-xs btn-outline manual-rest-btn" data-ex="${exIdx}" title="Start manual rest break">⏱️ Rest</button>
@@ -2786,6 +3041,19 @@ function renderActiveWorkout() {
             </svg>
           </button>
         </div>
+      </div>
+
+      <div class="active-tracking-controls">
+        <div class="exercise-mode-toggle" role="group" aria-label="Exercise tracking mode">
+          <button type="button" class="exercise-mode-btn ${trackingMode === 'weight_reps' ? 'selected' : ''}" data-active-mode="weight_reps">Weight &amp; Reps</button>
+          <button type="button" class="exercise-mode-btn ${trackingMode === 'time_distance' ? 'selected' : ''}" data-active-mode="time_distance">Time &amp; Distance</button>
+        </div>
+        ${trackingMode === 'time_distance' ? `
+          <div class="exercise-unit-toggle" role="group" aria-label="Distance unit">
+            <button type="button" class="exercise-unit-btn ${distanceUnit === 'm' ? 'selected' : ''}" data-active-unit="m">m</button>
+            <button type="button" class="exercise-unit-btn ${distanceUnit === 'km' ? 'selected' : ''}" data-active-unit="km">km</button>
+          </div>
+        ` : ''}
       </div>
 
       <div class="exercise-rest-bar" style="display: flex; align-items: center; justify-content: space-between; margin-top: 2px; padding-top: 4px; border-top: 1px dashed var(--card-border);">
@@ -2806,36 +3074,7 @@ function renderActiveWorkout() {
         </span>
       </div>
 
-      <table class="set-table">
-        <thead>
-          <tr>
-            <th>Set</th>
-            <th>Last</th>
-            <th>Lbs</th>
-            <th>Reps</th>
-            <th>✓</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${exItem.sets.map((set, setIdx) => `
-            <tr class="set-row ${set.completed ? 'completed-set' : ''}">
-              <td class="set-num-badge">${set.setNum}</td>
-              <td style="font-size: 0.75rem; color: var(--text-muted);">${stats.lastSession.split(',')[setIdx] || '-'}</td>
-              <td>
-                <input type="number" class="form-group input set-input set-weight-input" data-ex="${exIdx}" data-set="${setIdx}" value="${set.weight}" placeholder="135">
-              </td>
-              <td>
-                <input type="number" class="form-group input set-input set-reps-input" data-ex="${exIdx}" data-set="${setIdx}" value="${set.reps}" placeholder="10">
-              </td>
-              <td>
-                <button class="set-check-btn ${set.completed ? 'checked' : ''}" data-ex="${exIdx}" data-set="${setIdx}">
-                  ${set.completed ? '✓' : ''}
-                </button>
-              </td>
-            </tr>
-          `).join('')}
-        </tbody>
-      </table>
+      ${setTableHtml}
 
       <button class="btn btn-xs btn-outline add-set-btn" data-ex="${exIdx}" style="margin-top: 4px;">
         + Add Set
@@ -2844,7 +3083,30 @@ function renderActiveWorkout() {
 
     // Listeners inside exercise card
     card.querySelector('.exercise-title-clickable').addEventListener('click', () => {
-      openExerciseDetailModal(exItem.exerciseId);
+      openExerciseDetailModal(exItem.exerciseId, trackingMode, distanceUnit);
+    });
+
+    card.querySelectorAll('[data-active-mode]').forEach(button => {
+      button.addEventListener('click', () => {
+        exItem.trackingMode = button.dataset.activeMode;
+        if (!exItem.distanceUnit) exItem.distanceUnit = 'km';
+        renderActiveWorkout();
+      });
+    });
+
+    card.querySelectorAll('[data-active-unit]').forEach(button => {
+      button.addEventListener('click', () => {
+        const nextUnit = button.dataset.activeUnit;
+        if (nextUnit !== exItem.distanceUnit) {
+          exItem.sets.forEach(set => {
+            if (set.distance === '' || set.distance === undefined || set.distance === null) return;
+            const distanceMeters = Number(set.distance) * (exItem.distanceUnit === 'km' ? 1000 : 1);
+            set.distance = Number((distanceMeters / (nextUnit === 'km' ? 1000 : 1)).toFixed(3));
+          });
+          exItem.distanceUnit = nextUnit;
+          renderActiveWorkout();
+        }
+      });
     });
 
     card.querySelector('.manual-rest-btn').addEventListener('click', () => {
@@ -2878,9 +3140,22 @@ function renderActiveWorkout() {
 
     card.querySelector('.add-set-btn').addEventListener('click', () => {
       const newSetNum = exItem.sets.length + 1;
-      const lastWeight = exItem.sets.length > 0 ? exItem.sets[exItem.sets.length - 1].weight : '';
-      const lastReps = exItem.sets.length > 0 ? exItem.sets[exItem.sets.length - 1].reps : '';
-      exItem.sets.push({ setNum: newSetNum, weight: lastWeight, reps: lastReps, completed: false });
+      const lastSet = exItem.sets[exItem.sets.length - 1] || {};
+      if (trackingMode === 'time_distance') {
+        exItem.sets.push({
+          setNum: newSetNum,
+          distance: lastSet.distance ?? '',
+          timeSeconds: lastSet.timeSeconds ?? '',
+          completed: false
+        });
+      } else {
+        exItem.sets.push({
+          setNum: newSetNum,
+          weight: lastSet.weight ?? '',
+          reps: lastSet.reps ?? '',
+          completed: false
+        });
+      }
       renderActiveWorkout();
     });
 
@@ -2895,6 +3170,33 @@ function renderActiveWorkout() {
       input.addEventListener('input', (e) => {
         const setI = e.target.dataset.set;
         exItem.sets[setI].reps = e.target.value;
+      });
+    });
+
+    card.querySelectorAll('.set-distance-input').forEach(input => {
+      input.addEventListener('input', e => {
+        const setI = e.target.dataset.set;
+        const set = exItem.sets[setI];
+        set.distance = e.target.value;
+        const pace = formatTimeDistancePace(set.distance, set.timeSeconds, distanceUnit);
+        card.querySelector(`.set-pace-display[data-set="${setI}"]`).textContent = pace || '—';
+      });
+    });
+
+    card.querySelectorAll('.set-time-min-input, .set-time-sec-input').forEach(input => {
+      input.addEventListener('input', e => {
+        const setI = e.target.dataset.set;
+        const row = e.target.closest('tr');
+        const minutesInput = row.querySelector('.set-time-min-input');
+        const secondsInput = row.querySelector('.set-time-sec-input');
+        const set = exItem.sets[setI];
+        if (minutesInput.value === '' && secondsInput.value === '') {
+          set.timeSeconds = '';
+        } else {
+          set.timeSeconds = (Number(minutesInput.value) || 0) * 60 + (Number(secondsInput.value) || 0);
+        }
+        const pace = formatTimeDistancePace(set.distance, set.timeSeconds, distanceUnit);
+        card.querySelector(`.set-pace-display[data-set="${setI}"]`).textContent = pace || '—';
       });
     });
 
@@ -2939,15 +3241,22 @@ function finishActiveWorkout() {
   activeWorkout.exercises.forEach(exItem => {
     const completedSets = exItem.sets.filter(s => s.completed);
     if (completedSets.length > 0) {
-      completedSets.forEach(s => {
-        totalVolume += (Number(s.weight) || 0) * (Number(s.reps) || 0);
-      });
-
-      updateExerciseStats(exItem.exerciseId, completedSets);
+      const trackingMode = exItem.trackingMode === 'time_distance' ? 'time_distance' : 'weight_reps';
+      const distanceUnit = exItem.distanceUnit === 'm' ? 'm' : 'km';
+      if (trackingMode === 'time_distance') {
+        updateTimeDistanceExerciseStats(exItem.exerciseId, completedSets, distanceUnit);
+      } else {
+        completedSets.forEach(s => {
+          totalVolume += (Number(s.weight) || 0) * (Number(s.reps) || 0);
+        });
+        updateExerciseStats(exItem.exerciseId, completedSets);
+      }
 
       processedExercises.push({
         exerciseId: exItem.exerciseId,
         name: exItem.name,
+        trackingMode,
+        ...(trackingMode === 'time_distance' ? { distanceUnit } : {}),
         sets: completedSets
       });
     }
@@ -3225,7 +3534,7 @@ function showDayLog(dateKey) {
         <div class="meal-header" style="margin-bottom: 8px;">
           <div>
             <h5 style="font-size: 0.95rem; font-weight: 700;">${escapeHtml(sess.routineName)}</h5>
-            <span class="section-desc">Duration: ${sess.durationStr} | Vol: ${sess.totalVolume} lbs</span>
+            <span class="section-desc">${formatWorkoutSessionOverview(sess, '|')}</span>
           </div>
           <button class="delete-btn delete-sess-btn" data-id="${sess.id}" title="Delete session">
             <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none">
@@ -3240,7 +3549,7 @@ function showDayLog(dateKey) {
             <div style="font-size: 0.82rem; padding: 4px 0; border-bottom: 1px dashed var(--card-border);">
               <strong style="color: var(--primary);">${escapeHtml(ex.name)}:</strong>
               <span style="color: var(--text-muted); margin-left: 6px;">
-                ${ex.sets.map(s => `${s.weight}lbs x ${s.reps}`).join(', ')}
+                ${ex.sets.map(s => formatWorkoutSet(ex, s)).join(', ')}
               </span>
             </div>
           `).join('')}
@@ -3291,10 +3600,14 @@ function renderRecentWorkoutsList() {
   recent.forEach(sess => {
     const li = document.createElement('li');
     li.className = 'food-item';
+    const timeDistanceSummaries = (sess.exercises || [])
+      .filter(ex => ex.trackingMode === 'time_distance')
+      .map(ex => `${escapeHtml(ex.name)}: ${ex.sets.map(set => formatWorkoutSet(ex, set)).join(', ')}`);
     li.innerHTML = `
       <div class="food-details">
         <span class="food-main">${escapeHtml(sess.routineName)} <span class="food-grams">(${sess.date})</span></span>
-        <span class="food-sub">Duration: ${sess.durationStr} • Vol: ${sess.totalVolume} lbs</span>
+        <span class="food-sub">${formatWorkoutSessionOverview(sess, '•')}</span>
+        ${timeDistanceSummaries.length ? `<span class="food-sub">${timeDistanceSummaries.join('<br>')}</span>` : ''}
       </div>
       <button class="delete-btn delete-sess-btn" data-id="${sess.id}" aria-label="Delete session">
         <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none">

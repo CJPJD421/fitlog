@@ -1554,6 +1554,107 @@ body {
   border-color: var(--primary);
 }
 
+.routine-exercise-item {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.exercise-tracking-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  width: 100%;
+}
+
+.exercise-mode-toggle,
+.exercise-unit-toggle {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  background: #09090b;
+  border: 1px solid var(--card-border);
+  border-radius: 8px;
+}
+
+.exercise-mode-btn,
+.exercise-unit-btn {
+  border: 0;
+  border-radius: 6px;
+  padding: 5px 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.exercise-mode-btn.selected,
+.exercise-unit-btn.selected {
+  background: #27272a;
+  color: var(--text-main);
+}
+
+.active-tracking-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.set-time-inputs {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.set-time-inputs .set-input {
+  width: 38px !important;
+}
+
+.set-pace-display {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.time-distance-set-table {
+  table-layout: fixed;
+  font-size: 0.68rem;
+}
+
+.time-distance-set-table th,
+.time-distance-set-table td {
+  padding: 4px 2px;
+}
+
+.time-distance-set-table th:nth-child(1) { width: 8%; }
+.time-distance-set-table th:nth-child(2) { width: 17%; }
+.time-distance-set-table th:nth-child(3) { width: 19%; }
+.time-distance-set-table th:nth-child(4) { width: 28%; }
+.time-distance-set-table th:nth-child(5) { width: 16%; }
+.time-distance-set-table th:nth-child(6) { width: 12%; }
+
+.time-distance-set-table .set-input {
+  width: 100% !important;
+  min-width: 0;
+  padding: 7px 2px !important;
+  font-size: 0.72rem !important;
+}
+
+.time-distance-set-table .set-time-inputs .set-input {
+  width: 30px !important;
+}
+
+.time-distance-set-table .set-last-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Floating Rest Timer Banner */
 .rest-timer-banner {
   position: fixed;
