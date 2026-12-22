@@ -22,6 +22,21 @@ const defaultData = {
     daysOff: 2,
     startDate: getTodayDateStr()
   },
+  caloriePlan: {
+    active: false,
+    activityMode: 'manual',
+    dailyTargetMode: 'flat',
+    weightUnit: 'lbs',
+    currentWeightLbs: null,
+    goalWeightLbs: null,
+    timeframeWeeks: null,
+    useManualGoalOffset: false,
+    manualGoalOffset: 0,
+    calorieAdjustmentOffset: 0,
+    lastAdjustmentDate: '',
+    weightEntries: {},
+    bmr: null
+  },
   targets: {
     calories: 2000,
     protein: 150,
@@ -48,8 +63,16 @@ const defaultData = {
   }
 };
 
-let appData = { ...defaultData, profile: { ...defaultData.profile }, pushPull: normalizePushPullData(defaultData.pushPull) };
+let appData = {
+  ...defaultData,
+  profile: { ...defaultData.profile },
+  caloriePlan: normalizeCaloriePlan(defaultData.caloriePlan),
+  pushPull: normalizePushPullData(defaultData.pushPull)
+};
 let currentDateStr = getTodayDateStr();
+let pendingCalorieAdjustment = null;
+let lastWeeklyCheckInMessage = '';
+let displayedGoalWeightUnit = 'lbs';
 
 // Modal & Selection State
 let addFoodModalMode = 'dailyLog'; // 'dailyLog' | 'mealBuilder'
@@ -165,6 +188,41 @@ function normalizePushPullData(data) {
   };
 }
 
+function normalizeCaloriePlan(data) {
+  const plan = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  const numberOrNull = value => {
+    if (value === null || value === undefined || value === '') return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  };
+  const bmr = plan.bmr && typeof plan.bmr === 'object' && !Array.isArray(plan.bmr)
+    ? {
+        weightLbs: numberOrNull(plan.bmr.weightLbs),
+        heightInches: numberOrNull(plan.bmr.heightInches),
+        age: numberOrNull(plan.bmr.age),
+        sex: plan.bmr.sex === 'female' ? 'female' : 'male',
+        manualActivityMultiplier: numberOrNull(plan.bmr.manualActivityMultiplier)
+      }
+    : null;
+  return {
+    active: plan.active === true,
+    activityMode: plan.activityMode === 'calendar' ? 'calendar' : 'manual',
+    dailyTargetMode: plan.dailyTargetMode === 'cycle_adjusted' ? 'cycle_adjusted' : 'flat',
+    weightUnit: plan.weightUnit === 'kg' ? 'kg' : 'lbs',
+    currentWeightLbs: numberOrNull(plan.currentWeightLbs),
+    goalWeightLbs: numberOrNull(plan.goalWeightLbs),
+    timeframeWeeks: numberOrNull(plan.timeframeWeeks),
+    useManualGoalOffset: plan.useManualGoalOffset === true,
+    manualGoalOffset: numberOrNull(plan.manualGoalOffset) || 0,
+    calorieAdjustmentOffset: numberOrNull(plan.calorieAdjustmentOffset) || 0,
+    lastAdjustmentDate: typeof plan.lastAdjustmentDate === 'string' ? plan.lastAdjustmentDate : '',
+    weightEntries: plan.weightEntries && typeof plan.weightEntries === 'object' && !Array.isArray(plan.weightEntries)
+      ? { ...plan.weightEntries }
+      : {},
+    bmr
+  };
+}
+
 function normalizeRoutineTrackingModes(routines) {
   (routines || []).forEach(routine => {
     (routine.exercises || []).forEach(exercise => {
@@ -220,6 +278,7 @@ function loadData() {
           ...(parsed.profile && typeof parsed.profile === 'object' && !Array.isArray(parsed.profile) ? parsed.profile : {})
         },
         schedule: { ...defaultData.schedule, ...(parsed.schedule || {}) },
+        caloriePlan: normalizeCaloriePlan(parsed.caloriePlan),
         targets: { ...defaultData.targets, ...parsed.targets },
         settings: { ...defaultData.settings, ...parsed.settings },
         initializedDates: parsed.initializedDates || {},
@@ -246,12 +305,22 @@ function loadData() {
       }
       normalizeRoutineTrackingModes(appData.routines);
     } else {
-      appData = { ...defaultData, profile: { ...defaultData.profile }, pushPull: normalizePushPullData(defaultData.pushPull) };
+      appData = {
+        ...defaultData,
+        profile: { ...defaultData.profile },
+        caloriePlan: normalizeCaloriePlan(defaultData.caloriePlan),
+        pushPull: normalizePushPullData(defaultData.pushPull)
+      };
       saveData();
     }
   } catch (e) {
     console.error('Failed to load local storage data:', e);
-    appData = { ...defaultData, pushPull: normalizePushPullData(defaultData.pushPull) };
+    appData = {
+      ...defaultData,
+      profile: { ...defaultData.profile },
+      caloriePlan: normalizeCaloriePlan(defaultData.caloriePlan),
+      pushPull: normalizePushPullData(defaultData.pushPull)
+    };
   }
 }
 
@@ -460,7 +529,7 @@ function renderHomeDashboard() {
   let totalCal = 0;
   logs.forEach(item => { totalCal += Number(item.calories) || 0; });
 
-  const targetCal = appData.targets.calories || 2000;
+  const targetCal = getDailyCalorieTarget(currentDateStr);
   const nutSubEl = document.getElementById('home-nutrition-sub');
   if (nutSubEl) nutSubEl.textContent = `${Math.round(totalCal).toLocaleString()} / ${targetCal.toLocaleString()} kcal`;
 
@@ -573,6 +642,209 @@ function getCurrentCycleWorkoutSummary(dateStr) {
     scheduled,
     completionPercent: scheduled ? Math.min(100, Math.round((completed / scheduled) * 100)) : 0
   };
+}
+
+function weightToLbs(weight, unit) {
+  return unit === 'kg' ? weight / 0.45359237 : weight;
+}
+
+function weightFromLbs(weightLbs, unit) {
+  return unit === 'kg' ? weightLbs * 0.45359237 : weightLbs;
+}
+
+function getLatestWeightEntry() {
+  const entries = appData.caloriePlan.weightEntries || {};
+  const dates = Object.keys(entries).sort().reverse();
+  for (const date of dates) {
+    const weightLbs = Number(entries[date] && entries[date].weightLbs);
+    if (Number.isFinite(getUtcDayNumber(date)) && Number.isFinite(weightLbs) && weightLbs > 0) {
+      return { date, weightLbs };
+    }
+  }
+  return null;
+}
+
+function getCurrentGoalWeightLbs() {
+  const plan = appData.caloriePlan;
+  const latestEntry = getLatestWeightEntry();
+  if (latestEntry) return latestEntry.weightLbs;
+  if (Number.isFinite(plan.currentWeightLbs) && plan.currentWeightLbs > 0) return plan.currentWeightLbs;
+  return plan.bmr && Number.isFinite(plan.bmr.weightLbs) && plan.bmr.weightLbs > 0
+    ? plan.bmr.weightLbs
+    : null;
+}
+
+function calculateGoalPlanMetrics(currentWeightLbs, goalWeightLbs, timeframeWeeks) {
+  const plan = appData.caloriePlan;
+  const current = currentWeightLbs === undefined ? getCurrentGoalWeightLbs() : currentWeightLbs;
+  const goal = goalWeightLbs === undefined ? plan.goalWeightLbs : goalWeightLbs;
+  const weeks = timeframeWeeks === undefined ? plan.timeframeWeeks : timeframeWeeks;
+  if (!Number.isFinite(current) || current <= 0 ||
+      !Number.isFinite(goal) || goal <= 0 ||
+      !Number.isFinite(weeks) || weeks <= 0) {
+    return { valid: false, weeklyRateLbs: 0, autoGoalOffset: 0, isAggressive: false };
+  }
+  const weeklyRateLbs = (goal - current) / weeks;
+  return {
+    valid: true,
+    weeklyRateLbs,
+    autoGoalOffset: Math.round(weeklyRateLbs * 500),
+    isAggressive: weeklyRateLbs > 1 || weeklyRateLbs < -2
+  };
+}
+
+function formatWeeklyWeightRate(rateLbs, unit) {
+  const rateInSelectedUnit = weightFromLbs(rateLbs, unit);
+  const selectedUnitText = `${rateInSelectedUnit >= 0 ? '+' : ''}${rateInSelectedUnit.toFixed(2)} ${unit}/week`;
+  if (unit !== 'kg') return selectedUnitText;
+  return `${selectedUnitText} (${rateLbs >= 0 ? '+' : ''}${rateLbs.toFixed(2)} lb/week)`;
+}
+
+function getAutoGoalOffset() {
+  const metrics = calculateGoalPlanMetrics();
+  return metrics.valid ? metrics.autoGoalOffset : 0;
+}
+
+function calculateBmr(bmrInputs) {
+  if (!bmrInputs || !Number.isFinite(bmrInputs.weightLbs) || bmrInputs.weightLbs <= 0 ||
+      !Number.isFinite(bmrInputs.heightInches) || bmrInputs.heightInches <= 0 ||
+      !Number.isFinite(bmrInputs.age) || bmrInputs.age <= 0) {
+    return null;
+  }
+  const weightKg = bmrInputs.weightLbs * 0.45359237;
+  const heightCm = bmrInputs.heightInches * 2.54;
+  return 10 * weightKg + 6.25 * heightCm - 5 * bmrInputs.age +
+    (bmrInputs.sex === 'female' ? -161 : 5);
+}
+
+function getCalorieTargetBreakdown(dateStr = currentDateStr) {
+  const plan = appData.caloriePlan;
+  const bmrInputs = plan.active && plan.bmr
+    ? { ...plan.bmr, weightLbs: getCurrentGoalWeightLbs() || plan.bmr.weightLbs }
+    : null;
+  const bmr = calculateBmr(bmrInputs);
+  if (bmr === null) return null;
+
+  let activityMultiplier = Number(plan.bmr.manualActivityMultiplier) || 1.2;
+  if (plan.activityMode === 'calendar') {
+    const pattern = getSchedulePattern();
+    const workoutDays = pattern.filter(day => day === 'workout').length;
+    const workoutRatio = workoutDays / pattern.length;
+    activityMultiplier = 1.2 + workoutRatio * 0.55;
+    if (plan.dailyTargetMode === 'cycle_adjusted') {
+      activityMultiplier = getScheduleStatusForDate(dateStr).isWorkoutDay ? 1.75 : 1.2;
+    }
+  }
+
+  const goalOffset = plan.useManualGoalOffset
+    ? plan.manualGoalOffset
+    : getAutoGoalOffset();
+  const adjustmentOffset = Number(plan.calorieAdjustmentOffset) || 0;
+  const calories = Math.max(1200, Math.round(
+    bmr * activityMultiplier + goalOffset + adjustmentOffset
+  ));
+  return { bmr, activityMultiplier, goalOffset, adjustmentOffset, calories };
+}
+
+function getDailyCalorieTarget(dateStr = currentDateStr) {
+  const breakdown = getCalorieTargetBreakdown(dateStr);
+  return breakdown ? breakdown.calories : Number(appData.targets.calories) || 2000;
+}
+
+function updateCycleCaloriePreview() {
+  const preview = document.getElementById('cycle-calorie-preview');
+  if (!preview) return;
+  const pattern = getSchedulePattern();
+  const workoutDays = pattern.filter(day => day === 'workout').length;
+  const workoutRatio = workoutDays / pattern.length;
+  const baseline = 1.2 + workoutRatio * 0.55;
+  preview.textContent = `Calendar pattern: ${workoutDays}/${pattern.length} workout days • Baseline multiplier ${baseline.toFixed(2)}. Cycle-adjusted uses 1.75 on workout days and 1.20 on rest days.`;
+}
+
+function updateGoalPlanPreview() {
+  const ratePreview = document.getElementById('goal-plan-rate-preview');
+  const offsetPreview = document.getElementById('goal-plan-offset-preview');
+  const warning = document.getElementById('goal-plan-warning');
+  if (!ratePreview || !offsetPreview || !warning) return;
+
+  const unit = document.getElementById('goal-weight-unit').value;
+  const currentRaw = document.getElementById('goal-current-weight').value.trim();
+  const goalRaw = document.getElementById('goal-target-weight').value.trim();
+  const weeksRaw = document.getElementById('goal-timeframe-weeks').value.trim();
+  const metrics = calculateGoalPlanMetrics(
+    currentRaw ? weightToLbs(Number(currentRaw), unit) : null,
+    goalRaw ? weightToLbs(Number(goalRaw), unit) : null,
+    weeksRaw ? Number(weeksRaw) : null
+  );
+  if (!metrics.valid) {
+    ratePreview.textContent = 'Enter a current weight, goal weight, and timeframe';
+    offsetPreview.textContent = '—';
+    warning.classList.add('hidden');
+    return;
+  }
+
+  const rateInSelectedUnit = weightFromLbs(metrics.weeklyRateLbs, unit);
+  const sign = rateInSelectedUnit > 0 ? '+' : '';
+  ratePreview.textContent = `${sign}${rateInSelectedUnit.toFixed(2)} ${unit}/week` +
+    (unit === 'kg' ? ` (${metrics.weeklyRateLbs >= 0 ? '+' : ''}${metrics.weeklyRateLbs.toFixed(2)} lb/week)` : '');
+  offsetPreview.textContent = `${metrics.autoGoalOffset >= 0 ? '+' : ''}${metrics.autoGoalOffset} kcal/day`;
+
+  if (metrics.isAggressive) {
+    warning.textContent = 'This pace may be aggressive. Consider a more gradual timeframe; the calculator will not block this goal.';
+    warning.classList.remove('hidden');
+  } else {
+    warning.classList.add('hidden');
+  }
+}
+
+function getWeeklyWeightTrend() {
+  const todayDay = getUtcDayNumber(getTodayDateStr());
+  const entries = appData.caloriePlan.weightEntries || {};
+  const currentWeights = [];
+  const previousWeights = [];
+
+  Object.keys(entries).forEach(date => {
+    const day = getUtcDayNumber(date);
+    const weightLbs = Number(entries[date] && entries[date].weightLbs);
+    if (!Number.isFinite(day) || !Number.isFinite(weightLbs) || weightLbs <= 0) return;
+    if (day >= todayDay - 6 && day <= todayDay) currentWeights.push(weightLbs);
+    else if (day >= todayDay - 13 && day <= todayDay - 7) previousWeights.push(weightLbs);
+  });
+
+  if (!currentWeights.length || !previousWeights.length) {
+    return { valid: false, currentAverage: null, previousAverage: null };
+  }
+  const average = values => values.reduce((total, value) => total + value, 0) / values.length;
+  const currentAverage = average(currentWeights);
+  const previousAverage = average(previousWeights);
+  return {
+    valid: true,
+    currentAverage,
+    previousAverage,
+    actualWeeklyRateLbs: currentAverage - previousAverage
+  };
+}
+
+function renderWeeklyCheckInResult() {
+  const result = document.getElementById('weekly-checkin-result');
+  const message = document.getElementById('weekly-checkin-message');
+  const confirmButton = document.getElementById('confirm-checkin-adjustment-btn');
+  const adjustmentLabel = document.getElementById('weekly-checkin-adjustment');
+  if (!result || !message || !confirmButton || !adjustmentLabel) return;
+
+  adjustmentLabel.textContent = `Current check-in adjustment: ${appData.caloriePlan.calorieAdjustmentOffset >= 0 ? '+' : ''}${appData.caloriePlan.calorieAdjustmentOffset} kcal/day`;
+  if (!lastWeeklyCheckInMessage) {
+    result.classList.add('hidden');
+    return;
+  }
+  result.classList.remove('hidden');
+  message.textContent = lastWeeklyCheckInMessage;
+  if (pendingCalorieAdjustment) {
+    confirmButton.textContent = `Confirm ${pendingCalorieAdjustment > 0 ? '+' : ''}${pendingCalorieAdjustment} kcal/day adjustment`;
+    confirmButton.classList.remove('hidden');
+  } else {
+    confirmButton.classList.add('hidden');
+  }
 }
 
 function setRingProgress(ringId, pct) {
@@ -708,6 +980,7 @@ function foodDisplayName(item) {
 function renderDashboard() {
   const logs = appData.logs[currentDateStr] || [];
   const targets = appData.targets;
+  const calorieTarget = getDailyCalorieTarget(currentDateStr);
 
   let totalCal = 0;
   let totalProtein = 0;
@@ -732,17 +1005,17 @@ function renderDashboard() {
   const calProgressBar = document.getElementById('cal-progress-bar');
   const calStatusText = document.getElementById('cal-status-text');
 
-  calSummaryText.textContent = `${totalCal} / ${targets.calories} kcal`;
-  const calPct = Math.min(Math.round((totalCal / targets.calories) * 100), 100);
+  calSummaryText.textContent = `${totalCal} / ${calorieTarget} kcal`;
+  const calPct = Math.min(Math.round((totalCal / calorieTarget) * 100), 100);
   calProgressBar.style.width = `${calPct}%`;
   
-  if (totalCal > targets.calories) {
+  if (totalCal > calorieTarget) {
     calProgressBar.classList.add('exceeded-fill');
-    calStatusText.textContent = `${totalCal - targets.calories} kcal over target`;
+    calStatusText.textContent = `${totalCal - calorieTarget} kcal over target`;
     calStatusText.style.color = 'var(--danger)';
   } else {
     calProgressBar.classList.remove('exceeded-fill');
-    calStatusText.textContent = `${targets.calories - totalCal} kcal left`;
+    calStatusText.textContent = `${calorieTarget - totalCal} kcal left`;
     calStatusText.style.color = 'var(--text-muted)';
   }
 
@@ -918,7 +1191,7 @@ function renderMyMealsList() {
 
 function renderSettingsInputs() {
   // Target manual inputs
-  document.getElementById('target-calories').value = appData.targets.calories;
+  document.getElementById('target-calories').value = getDailyCalorieTarget(currentDateStr);
   document.getElementById('target-protein').value = appData.targets.protein;
   document.getElementById('target-carbs').value = appData.targets.carbs;
   document.getElementById('target-fat').value = appData.targets.fat;
@@ -933,6 +1206,47 @@ function renderSettingsInputs() {
 
   const nameInput = document.getElementById('user-name-input');
   if (nameInput) nameInput.value = user.name || 'Jason';
+
+  const caloriePlan = appData.caloriePlan;
+  const weightUnit = caloriePlan.weightUnit;
+  const currentWeightLbs = getCurrentGoalWeightLbs();
+  const bmrInputs = caloriePlan.bmr;
+  displayedGoalWeightUnit = weightUnit;
+
+  document.getElementById('calc-weight').value = currentWeightLbs || '';
+  document.getElementById('calc-weight').readOnly = Boolean(getLatestWeightEntry());
+  document.getElementById('calc-height').value = bmrInputs && bmrInputs.heightInches || '';
+  document.getElementById('calc-age').value = bmrInputs && bmrInputs.age || '';
+  document.getElementById('calc-sex').value = bmrInputs && bmrInputs.sex || 'male';
+  document.getElementById('calc-activity-mode').value = caloriePlan.activityMode;
+  document.getElementById('calc-activity').value = String(bmrInputs && bmrInputs.manualActivityMultiplier || 1.55);
+  document.getElementById('calc-manual-activity-group').classList.toggle('hidden', caloriePlan.activityMode === 'calendar');
+  document.getElementById('cycle-calorie-mode-group').classList.toggle('hidden', caloriePlan.activityMode !== 'calendar');
+  document.querySelectorAll('input[name="calorie-distribution"]').forEach(input => {
+    input.checked = input.value === caloriePlan.dailyTargetMode;
+  });
+
+  document.getElementById('goal-weight-unit').value = weightUnit;
+  const goalCurrentWeightInput = document.getElementById('goal-current-weight');
+  goalCurrentWeightInput.value = currentWeightLbs
+    ? weightFromLbs(currentWeightLbs, weightUnit).toFixed(1)
+    : '';
+  goalCurrentWeightInput.readOnly = Boolean(getLatestWeightEntry());
+  document.getElementById('goal-current-weight-note').classList.toggle('hidden', !getLatestWeightEntry());
+  document.getElementById('goal-target-weight').value = Number.isFinite(caloriePlan.goalWeightLbs) && caloriePlan.goalWeightLbs > 0
+    ? weightFromLbs(caloriePlan.goalWeightLbs, weightUnit).toFixed(1)
+    : '';
+  document.getElementById('goal-timeframe-weeks').value = caloriePlan.timeframeWeeks || '';
+  document.getElementById('manual-goal-offset-toggle').checked = caloriePlan.useManualGoalOffset;
+  document.getElementById('manual-goal-offset').value = caloriePlan.manualGoalOffset;
+  document.getElementById('manual-goal-offset-group').classList.toggle('hidden', !caloriePlan.useManualGoalOffset);
+  document.getElementById('checkin-weight').value = currentWeightLbs
+    ? weightFromLbs(currentWeightLbs, weightUnit).toFixed(1)
+    : '';
+  document.getElementById('checkin-weight-unit-label').textContent = weightUnit;
+  updateGoalPlanPreview();
+  updateCycleCaloriePreview();
+  renderWeeklyCheckInResult();
 
   const pushPull = appData.pushPull;
   document.getElementById('push-pull-goal-pushUps').value = pushPull.goals.pushUps;
@@ -1046,36 +1360,35 @@ function setupFormsAndCalculators() {
   const calcForm = document.getElementById('calculator-form');
   calcForm.addEventListener('submit', (e) => {
     e.preventDefault();
-    const weightLbs = parseFloat(document.getElementById('calc-weight').value);
+    const enteredWeightLbs = parseFloat(document.getElementById('calc-weight').value);
     const heightInches = parseFloat(document.getElementById('calc-height').value);
     const age = parseInt(document.getElementById('calc-age').value, 10);
     const sex = document.getElementById('calc-sex').value;
     const activityMult = parseFloat(document.getElementById('calc-activity').value);
-    const goal = document.getElementById('calc-goal').value;
 
-    if (!weightLbs || !heightInches || !age) {
+    if (!enteredWeightLbs || !heightInches || !age) {
       showToast('Please fill out all calculator fields.');
       return;
     }
 
-    // Mifflin-St Jeor Formula
-    const weightKg = weightLbs * 0.45359237;
-    const heightCm = heightInches * 2.54;
-    
-    let bmr = (10 * weightKg) + (6.25 * heightCm) - (5 * age);
-    if (sex === 'male') bmr += 5;
-    else bmr -= 161;
-
-    let tdee = bmr * activityMult;
-
-    // Goal adjustment
-    if (goal === 'lose') tdee -= 500;
-    else if (goal === 'gain') tdee += 300;
-
-    const targetCal = Math.max(1200, Math.round(tdee));
+    const latestWeightEntry = getLatestWeightEntry();
+    const currentWeightLbs = latestWeightEntry ? latestWeightEntry.weightLbs : enteredWeightLbs;
+    const plan = appData.caloriePlan;
+    plan.currentWeightLbs = currentWeightLbs;
+    plan.activityMode = document.getElementById('calc-activity-mode').value === 'calendar' ? 'calendar' : 'manual';
+    plan.dailyTargetMode = document.querySelector('input[name="calorie-distribution"]:checked').value;
+    plan.bmr = {
+      weightLbs: currentWeightLbs,
+      heightInches,
+      age,
+      sex,
+      manualActivityMultiplier: activityMult
+    };
+    plan.active = true;
+    const targetCal = getDailyCalorieTarget(currentDateStr);
 
     // Recommended Macro Split:
-    let targetProtein = Math.round(weightLbs);
+    let targetProtein = Math.round(currentWeightLbs);
     const maxProteinByCal = Math.round((targetCal * 0.35) / 4);
     if (targetProtein > maxProteinByCal) targetProtein = maxProteinByCal;
 
@@ -1103,6 +1416,7 @@ function setupFormsAndCalculators() {
   const targetsForm = document.getElementById('targets-form');
   targetsForm.addEventListener('submit', (e) => {
     e.preventDefault();
+    appData.caloriePlan.active = false;
     appData.targets.calories = Number(document.getElementById('target-calories').value) || 2000;
     appData.targets.protein = Number(document.getElementById('target-protein').value) || 150;
     appData.targets.carbs = Number(document.getElementById('target-carbs').value) || 200;
@@ -1132,6 +1446,133 @@ function setupFormsAndCalculators() {
   // Profile Settings
   setupProfileSettings();
   setupPushPullTracker();
+  setupCaloriePlanControls();
+}
+
+function setupCaloriePlanControls() {
+  const activityModeSelect = document.getElementById('calc-activity-mode');
+  const manualActivityGroup = document.getElementById('calc-manual-activity-group');
+  const cycleModeGroup = document.getElementById('cycle-calorie-mode-group');
+  activityModeSelect.addEventListener('change', () => {
+    const fromCalendar = activityModeSelect.value === 'calendar';
+    manualActivityGroup.classList.toggle('hidden', fromCalendar);
+    cycleModeGroup.classList.toggle('hidden', !fromCalendar);
+    updateCycleCaloriePreview();
+  });
+  document.querySelectorAll('input[name="calorie-distribution"]').forEach(input => {
+    input.addEventListener('change', updateCycleCaloriePreview);
+  });
+
+  const goalPlanForm = document.getElementById('goal-plan-form');
+  ['goal-current-weight', 'goal-target-weight', 'goal-timeframe-weeks'].forEach(id => {
+    document.getElementById(id).addEventListener('input', updateGoalPlanPreview);
+  });
+  document.getElementById('goal-weight-unit').addEventListener('change', event => {
+    const nextUnit = event.target.value;
+    const currentInput = document.getElementById('goal-current-weight');
+    const targetInput = document.getElementById('goal-target-weight');
+    const checkinInput = document.getElementById('checkin-weight');
+    [currentInput, targetInput, checkinInput].forEach(input => {
+      const value = Number(input.value);
+      if (Number.isFinite(value) && value > 0) {
+        input.value = weightFromLbs(weightToLbs(value, displayedGoalWeightUnit), nextUnit).toFixed(1);
+      }
+    });
+    displayedGoalWeightUnit = nextUnit;
+    appData.caloriePlan.weightUnit = nextUnit;
+    saveData();
+    document.getElementById('checkin-weight-unit-label').textContent = nextUnit;
+    updateGoalPlanPreview();
+  });
+  document.getElementById('manual-goal-offset-toggle').addEventListener('change', event => {
+    document.getElementById('manual-goal-offset-group').classList.toggle('hidden', !event.target.checked);
+  });
+
+  goalPlanForm.addEventListener('submit', event => {
+    event.preventDefault();
+    const unit = document.getElementById('goal-weight-unit').value;
+    const currentValue = Number(document.getElementById('goal-current-weight').value);
+    const goalValue = Number(document.getElementById('goal-target-weight').value);
+    const weeks = Number(document.getElementById('goal-timeframe-weeks').value);
+    if (!Number.isFinite(currentValue) || currentValue <= 0 ||
+        !Number.isFinite(goalValue) || goalValue <= 0 ||
+        !Number.isFinite(weeks) || weeks <= 0) {
+      showToast('Enter valid current and goal weights and a timeframe.');
+      return;
+    }
+
+    const plan = appData.caloriePlan;
+    plan.weightUnit = unit;
+    const latestWeightEntry = getLatestWeightEntry();
+    plan.currentWeightLbs = latestWeightEntry ? latestWeightEntry.weightLbs : weightToLbs(currentValue, unit);
+    plan.goalWeightLbs = weightToLbs(goalValue, unit);
+    plan.timeframeWeeks = weeks;
+    plan.useManualGoalOffset = document.getElementById('manual-goal-offset-toggle').checked;
+    plan.manualGoalOffset = Number(document.getElementById('manual-goal-offset').value) || 0;
+    if (plan.bmr) plan.bmr.weightLbs = plan.currentWeightLbs;
+    appData.targets.calories = getDailyCalorieTarget(currentDateStr);
+    saveData();
+    renderAll();
+    showToast('Goal Plan saved');
+  });
+
+  document.getElementById('weekly-checkin-form').addEventListener('submit', event => {
+    event.preventDefault();
+    runWeeklyCheckIn();
+  });
+  document.getElementById('confirm-checkin-adjustment-btn').addEventListener('click', () => {
+    if (!pendingCalorieAdjustment) return;
+    appData.caloriePlan.calorieAdjustmentOffset += pendingCalorieAdjustment;
+    appData.caloriePlan.lastAdjustmentDate = getTodayDateStr();
+    appData.targets.calories = getDailyCalorieTarget(currentDateStr);
+    lastWeeklyCheckInMessage = `Applied ${pendingCalorieAdjustment > 0 ? '+' : ''}${pendingCalorieAdjustment} kcal/day. Run another check-in after adding more weigh-ins to reassess.`;
+    pendingCalorieAdjustment = null;
+    saveData();
+    renderAll();
+    showToast('Weekly calorie adjustment applied');
+  });
+}
+
+function runWeeklyCheckIn() {
+  const rawWeight = Number(document.getElementById('checkin-weight').value);
+  const unit = appData.caloriePlan.weightUnit;
+  if (!Number.isFinite(rawWeight) || rawWeight <= 0) {
+    showToast('Enter a valid weigh-in.');
+    return;
+  }
+
+  const weightLbs = weightToLbs(rawWeight, unit);
+  const today = getTodayDateStr();
+  appData.caloriePlan.weightEntries[today] = { weight: rawWeight, unit, weightLbs };
+  appData.caloriePlan.currentWeightLbs = weightLbs;
+  if (appData.caloriePlan.bmr) appData.caloriePlan.bmr.weightLbs = weightLbs;
+  pendingCalorieAdjustment = null;
+
+  const trend = getWeeklyWeightTrend();
+  const goalMetrics = calculateGoalPlanMetrics();
+  if (!trend.valid) {
+    lastWeeklyCheckInMessage = 'Weigh-in saved. Add at least one entry in both the latest 7 days and the previous 7 days to compare your trend.';
+  } else if (!goalMetrics.valid) {
+    lastWeeklyCheckInMessage = 'Weigh-in saved. Set current weight, goal weight, and timeframe in Goal Plan to compare against your target rate.';
+  } else if (appData.caloriePlan.lastAdjustmentDate === today) {
+    lastWeeklyCheckInMessage = 'Weigh-in saved. A calorie adjustment was already applied today; wait until your next weekly check-in to adjust again.';
+  } else {
+    const rateDifference = goalMetrics.weeklyRateLbs - trend.actualWeeklyRateLbs;
+    const tolerance = 0.1;
+    const actualText = formatWeeklyWeightRate(trend.actualWeeklyRateLbs, unit);
+    const targetText = formatWeeklyWeightRate(goalMetrics.weeklyRateLbs, unit);
+    if (Math.abs(rateDifference) <= tolerance) {
+      lastWeeklyCheckInMessage = `On track: your 7-day average changed ${actualText}; target rate is ${targetText}. No calorie adjustment suggested.`;
+    } else {
+      pendingCalorieAdjustment = rateDifference > 0 ? 100 : -100;
+      lastWeeklyCheckInMessage = `Your 7-day average changed ${actualText}; target rate is ${targetText}. Review the suggested ${pendingCalorieAdjustment > 0 ? '+' : ''}${pendingCalorieAdjustment} kcal/day adjustment.`;
+    }
+  }
+
+  appData.targets.calories = getDailyCalorieTarget(currentDateStr);
+  saveData();
+  renderAll();
+  showToast('Weigh-in saved');
 }
 
 function setupPushPullTracker() {
@@ -1385,6 +1826,7 @@ function setupBackupHandlers() {
             ...(imported.profile && typeof imported.profile === 'object' && !Array.isArray(imported.profile) ? imported.profile : {})
           },
           schedule: { ...defaultData.schedule, ...(imported.schedule || {}) },
+          caloriePlan: normalizeCaloriePlan(imported.caloriePlan),
           targets: { ...defaultData.targets, ...imported.targets },
           settings: { ...defaultData.settings, ...imported.settings },
           initializedDates: imported.initializedDates || {},
@@ -3988,6 +4430,7 @@ function showDayLog(dateKey) {
 
   if (dayLogs.length > 0) {
     let totalCal = 0, totalP = 0, totalC = 0, totalF = 0;
+    const dayCalorieTarget = getDailyCalorieTarget(dateKey);
     dayLogs.forEach(item => {
       totalCal += Number(item.calories) || 0;
       totalP += Number(item.protein) || 0;
@@ -3998,7 +4441,7 @@ function showDayLog(dateKey) {
     nutHtml += `
       <div class="card" style="background: #09090b; padding: 12px; margin-bottom: 8px;">
         <div style="font-size: 0.9rem; font-weight: 700; margin-bottom: 6px;">
-          ${Math.round(totalCal)} / ${appData.targets.calories} kcal
+          ${Math.round(totalCal)} / ${dayCalorieTarget} kcal
         </div>
         <div style="font-size: 0.78rem; color: var(--text-muted); display: flex; gap: 12px; flex-wrap: wrap;">
           <span>Protein: <strong style="color: var(--macro-protein);">${Math.round(totalP)}g</strong> / ${appData.targets.protein}g</span>

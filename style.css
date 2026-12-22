@@ -604,6 +604,83 @@ body {
   color: var(--text-muted);
 }
 
+.form-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.calorie-mode-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px;
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  background: #09090b;
+  cursor: pointer;
+}
+
+.calorie-mode-option input {
+  flex: 0 0 auto;
+  margin: 3px 0 0;
+  accent-color: var(--primary);
+}
+
+.calorie-mode-option span {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.84rem;
+}
+
+.calorie-mode-option small {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.goal-plan-output {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--card-border);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.goal-plan-output > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.82rem;
+}
+
+.goal-plan-output > div span {
+  color: var(--text-muted);
+}
+
+.goal-plan-output > div strong {
+  text-align: right;
+}
+
+.goal-plan-output .section-desc {
+  margin: 2px 0 0;
+  color: #fbbf24;
+}
+
+.weekly-checkin-result {
+  padding: 12px;
+  border: 1px solid var(--card-border);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.weekly-checkin-result .section-desc {
+  margin-top: 0;
+}
+
 .form-group input,
 .form-group select,
 .full-select {
