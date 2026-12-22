@@ -1706,9 +1706,11 @@ body {
 
 .calendar-dots {
   display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 2px;
   margin-top: 2px;
 }
 
@@ -1793,6 +1795,200 @@ body {
   min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
+}
+
+.progress-report-overlay {
+  align-items: flex-start;
+  justify-content: center;
+  padding: calc(var(--safe-top) + 10px) 12px calc(var(--safe-bottom) + 12px);
+}
+
+.progress-report-modal-card {
+  width: 100%;
+  max-width: 760px;
+  max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 22px);
+  border-radius: 20px;
+}
+
+.progress-report-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  gap: 8px;
+  background: var(--card-bg);
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--card-border);
+}
+
+.progress-report-header h2 {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  font-size: 1rem;
+}
+
+.progress-report-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+}
+
+.progress-report-period {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.progress-report-section {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px;
+  border: 1px solid var(--card-border);
+  border-radius: 14px;
+  background: #09090b;
+}
+
+.progress-report-section h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.progress-report-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px;
+}
+
+.progress-report-stat {
+  min-width: 0;
+  padding: 9px;
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.progress-report-stat-label,
+.progress-report-muted {
+  color: var(--text-muted);
+  font-size: 0.72rem;
+}
+
+.progress-report-stat-value {
+  margin-top: 3px;
+  color: var(--text-main);
+  font-size: 0.92rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.progress-report-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.progress-report-list-item {
+  padding: 8px 9px;
+  border: 1px solid var(--card-border);
+  border-radius: 9px;
+  font-size: 0.78rem;
+}
+
+.progress-report-pb {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 5px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.14);
+  color: #fbbf24;
+  font-size: 0.65rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.progress-report-pace {
+  width: fit-content;
+  padding: 5px 9px;
+  border: 1px solid var(--card-border);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.progress-report-pace.on-pace {
+  border-color: rgba(16, 185, 129, 0.4);
+  color: #34d399;
+}
+
+.progress-report-pace.ahead {
+  border-color: rgba(245, 158, 11, 0.4);
+  color: #fbbf24;
+}
+
+.progress-report-pace.behind {
+  border-color: rgba(59, 130, 246, 0.4);
+  color: #60a5fa;
+}
+
+.calendar-report-entry-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 10px 0;
+}
+
+.calendar-report-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--card-border);
+  border-radius: 11px;
+  background: #09090b;
+  color: var(--text-main);
+  text-align: left;
+}
+
+.calendar-report-entry:hover {
+  border-color: var(--primary);
+}
+
+.calendar-report-entry-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.calendar-report-entry-weekly::before,
+.calendar-report-entry-monthly::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 50%;
+}
+
+.calendar-report-entry-weekly::before {
+  background: #06b6d4;
+}
+
+.calendar-report-entry-monthly::before {
+  background: #f59e0b;
+}
+
+.calendar-dot.weekly-report-dot {
+  background: #06b6d4;
+}
+
+.calendar-dot.monthly-report-dot {
+  background: #f59e0b;
 }
 
 /* Active Workout View */

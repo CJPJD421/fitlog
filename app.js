@@ -157,6 +157,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   await loadExerciseLibrary();
   setupWorkoutSubtabs();
   setupWorkoutHandlers();
+  setupProgressReportControls();
 
   // Initial check & render for current date
   checkAndInitializeDateRepeats(currentDateStr);
@@ -4591,6 +4592,640 @@ function updateRestTimerDisplay() {
   if (bannerEl) bannerEl.classList.remove('hidden');
 }
 
+function getReportPeriodDates(startDate, endDate) {
+  const startDay = getUtcDayNumber(startDate);
+  const endDay = getUtcDayNumber(endDate);
+  if (!Number.isFinite(startDay) || !Number.isFinite(endDay) || endDay < startDay) return [];
+  const dates = [];
+  for (let day = startDay; day <= endDay; day++) {
+    dates.push(getDateStringFromUtcDay(day));
+  }
+  return dates;
+}
+
+function formatReportShortDate(dateStr, includeYear = false) {
+  const day = getUtcDayNumber(dateStr);
+  if (!Number.isFinite(day)) return dateStr;
+  return new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+    ...(includeYear ? { year: 'numeric' } : {}),
+    timeZone: 'UTC'
+  }).format(new Date(day * 86400000));
+}
+
+function getProgressReportPeriod(type, triggerDate) {
+  const triggerDay = getUtcDayNumber(triggerDate);
+  if (!Number.isFinite(triggerDay)) return null;
+  let startDay;
+  let endDay;
+
+  if (type === 'weekly') {
+    endDay = triggerDay - 1;
+    startDay = endDay - 6;
+  } else {
+    const trigger = new Date(triggerDay * 86400000);
+    if (trigger.getUTCDate() !== 1) return null;
+    endDay = triggerDay - 1;
+    startDay = Math.floor(Date.UTC(trigger.getUTCFullYear(), trigger.getUTCMonth() - 1, 1) / 86400000);
+  }
+
+  const startDate = getDateStringFromUtcDay(startDay);
+  const endDate = getDateStringFromUtcDay(endDay);
+  let label;
+  if (type === 'weekly') {
+    const startYear = new Date(startDay * 86400000).getUTCFullYear();
+    const endYear = new Date(endDay * 86400000).getUTCFullYear();
+    label = `${formatReportShortDate(startDate, startYear !== endYear)}–${formatReportShortDate(endDate, startYear !== endYear)}`;
+  } else {
+    label = new Intl.DateTimeFormat(undefined, {
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'UTC'
+    }).format(new Date(startDay * 86400000));
+  }
+
+  return {
+    type,
+    triggerDate,
+    startDate,
+    endDate,
+    dates: getReportPeriodDates(startDate, endDate),
+    label,
+    title: type === 'weekly' ? `Weekly Report (${label})` : `Monthly Report (${label})`
+  };
+}
+
+function periodHasAnyProgressLogs(period) {
+  return period.dates.some(date => {
+    const nutrition = appData.logs[date];
+    if (Array.isArray(nutrition) && nutrition.length > 0) return true;
+    if ((appData.workoutHistory || []).some(session => session.date === date)) return true;
+    const pushPull = getPushPullDay(date);
+    if (pushPull.pushUps > 0 || pushPull.pullUps > 0) return true;
+    return getWeightForDate(date) !== null;
+  });
+}
+
+function getAvailableProgressReportsForDate(dateStr) {
+  const dateDay = getUtcDayNumber(dateStr);
+  if (!Number.isFinite(dateDay)) return [];
+  const date = new Date(dateDay * 86400000);
+  const periods = [];
+  if (date.getUTCDay() === 0) {
+    periods.push(getProgressReportPeriod('weekly', dateStr));
+  }
+  if (date.getUTCDate() === 1) {
+    periods.push(getProgressReportPeriod('monthly', dateStr));
+  }
+  return periods.filter(period =>
+    period && (dateStr <= getTodayDateStr() || periodHasAnyProgressLogs(period))
+  );
+}
+
+function parseWorkoutDurationSeconds(duration) {
+  const parts = String(duration || '').split(':').map(value => Number(value));
+  if (parts.some(value => !Number.isFinite(value) || value < 0)) return 0;
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  return 0;
+}
+
+function formatReportDuration(totalSeconds) {
+  const seconds = Math.max(0, Math.round(Number(totalSeconds) || 0));
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const remainingSeconds = seconds % 60;
+  if (hours) return `${hours}h ${minutes}m`;
+  if (minutes) return `${minutes}m`;
+  return `${remainingSeconds}s`;
+}
+
+function formatReportNumber(value, maximumFractionDigits = 1) {
+  return new Intl.NumberFormat(undefined, { maximumFractionDigits }).format(Number(value) || 0);
+}
+
+function formatReportWeight(weightLbs, fractionDigits = 1) {
+  const unit = appData.caloriePlan.weightUnit === 'kg' ? 'kg' : 'lb';
+  return `${weightFromLbs(Number(weightLbs) || 0, unit === 'kg' ? 'kg' : 'lbs').toFixed(fractionDigits)} ${unit}`;
+}
+
+function formatReportSignedWeight(weightLbs) {
+  const unit = appData.caloriePlan.weightUnit === 'kg' ? 'kg' : 'lb';
+  const value = weightFromLbs(Number(weightLbs) || 0, unit === 'kg' ? 'kg' : 'lbs');
+  return `${value > 0 ? '+' : ''}${value.toFixed(1)} ${unit}`;
+}
+
+function formatReportWeeklyRate(rateLbs) {
+  const unit = appData.caloriePlan.weightUnit === 'kg' ? 'kg' : 'lb';
+  const value = weightFromLbs(Number(rateLbs) || 0, unit === 'kg' ? 'kg' : 'lbs');
+  return `${value > 0 ? '+' : ''}${value.toFixed(2)} ${unit}/week`;
+}
+
+function getReportExerciseKey(exercise) {
+  if (exercise && exercise.exerciseId) return `id:${exercise.exerciseId}`;
+  return `name:${String(exercise && exercise.name || 'Exercise').trim().toLowerCase()}`;
+}
+
+function isReportSetCompleted(set) {
+  return Boolean(set) && set.completed !== false;
+}
+
+function collectStrengthReportExercises(sessions) {
+  const exerciseMap = new Map();
+  let totalSets = 0;
+  let totalReps = 0;
+  let totalVolumeLbs = 0;
+
+  (sessions || []).forEach(session => {
+    (session.exercises || []).forEach(exercise => {
+      if (exercise.trackingMode === 'time_distance') return;
+      const key = getReportExerciseKey(exercise);
+      if (!exerciseMap.has(key)) {
+        exerciseMap.set(key, {
+          key,
+          name: exercise.name || 'Exercise',
+          sets: 0,
+          reps: 0,
+          totalVolumeLbs: 0,
+          maxWeightLbs: 0,
+          maxReps: 0,
+          bestSetVolumeLbs: 0,
+          bestEstimated1RmLbs: 0
+        });
+      }
+      const exerciseStats = exerciseMap.get(key);
+      (exercise.sets || []).forEach(set => {
+        if (!isReportSetCompleted(set)) return;
+        const weight = Math.max(0, Number(set.weight) || 0);
+        const reps = Math.max(0, Number(set.reps) || 0);
+        const volume = weight * reps;
+        const estimated1Rm = weight > 0 && reps > 0 ? weight * (1 + reps / 30) : 0;
+        totalSets++;
+        totalReps += reps;
+        totalVolumeLbs += volume;
+        exerciseStats.sets++;
+        exerciseStats.reps += reps;
+        exerciseStats.totalVolumeLbs += volume;
+        exerciseStats.maxWeightLbs = Math.max(exerciseStats.maxWeightLbs, weight);
+        exerciseStats.maxReps = Math.max(exerciseStats.maxReps, reps);
+        exerciseStats.bestSetVolumeLbs = Math.max(exerciseStats.bestSetVolumeLbs, volume);
+        exerciseStats.bestEstimated1RmLbs = Math.max(exerciseStats.bestEstimated1RmLbs, estimated1Rm);
+      });
+    });
+  });
+
+  return { exercises: Array.from(exerciseMap.values()), totalSets, totalReps, totalVolumeLbs };
+}
+
+function collectCardioReportExercises(sessions) {
+  const exerciseMap = new Map();
+  let totalTimeSeconds = 0;
+  let totalDistanceMeters = 0;
+  const totalDistanceByUnit = { km: 0, m: 0 };
+
+  (sessions || []).forEach(session => {
+    (session.exercises || []).forEach(exercise => {
+      if (exercise.trackingMode !== 'time_distance') return;
+      const key = getReportExerciseKey(exercise);
+      const unit = exercise.distanceUnit === 'm' ? 'm' : 'km';
+      if (!exerciseMap.has(key)) {
+        exerciseMap.set(key, {
+          key,
+          name: exercise.name || 'Cardio',
+          totalDistanceMeters: 0,
+          totalDistanceByUnit: { km: 0, m: 0 },
+          totalTimeSeconds: 0,
+          longestDistanceMeters: 0,
+          longestDurationSeconds: 0,
+          fastestPaceSecondsPerKm: 0,
+          preferredUnit: unit
+        });
+      }
+      const metrics = exerciseMap.get(key);
+      metrics.preferredUnit = unit;
+      (exercise.sets || []).forEach(set => {
+        if (!isReportSetCompleted(set)) return;
+        const distance = Math.max(0, Number(set.distance) || 0);
+        const timeSeconds = Math.max(0, Number(set.timeSeconds) || 0);
+        const distanceMeters = unit === 'km' ? distance * 1000 : distance;
+        if (distance > 0) {
+          metrics.totalDistanceMeters += distanceMeters;
+          metrics.totalDistanceByUnit[unit] += distance;
+          totalDistanceMeters += distanceMeters;
+          totalDistanceByUnit[unit] += distance;
+          metrics.longestDistanceMeters = Math.max(metrics.longestDistanceMeters, distanceMeters);
+        }
+        if (timeSeconds > 0) {
+          metrics.totalTimeSeconds += timeSeconds;
+          totalTimeSeconds += timeSeconds;
+          metrics.longestDurationSeconds = Math.max(metrics.longestDurationSeconds, timeSeconds);
+        }
+        if (distanceMeters > 0 && timeSeconds > 0) {
+          const pace = timeSeconds / (distanceMeters / 1000);
+          metrics.fastestPaceSecondsPerKm = metrics.fastestPaceSecondsPerKm
+            ? Math.min(metrics.fastestPaceSecondsPerKm, pace)
+            : pace;
+        }
+      });
+    });
+  });
+
+  return {
+    exercises: Array.from(exerciseMap.values()),
+    totalTimeSeconds,
+    totalDistanceMeters,
+    totalDistanceByUnit
+  };
+}
+
+function formatReportCardioDistance(distanceByUnit) {
+  const parts = [];
+  if (distanceByUnit.km > 0) parts.push(`${formatReportNumber(distanceByUnit.km, 2)} km`);
+  if (distanceByUnit.m > 0) parts.push(`${formatReportNumber(distanceByUnit.m, 0)} m`);
+  return parts.length ? parts.join(' • ') : '0';
+}
+
+function formatReportCardioPace(secondsPerKm, unit) {
+  if (!secondsPerKm || !Number.isFinite(secondsPerKm)) return '—';
+  if (unit === 'm') return `${formatSetTime(Math.round(secondsPerKm / 10))} /100 m`;
+  return `${formatSetTime(Math.round(secondsPerKm))} /km`;
+}
+
+function getReportExercisePBs(current, previous, type) {
+  const pbs = [];
+  if (type === 'strength') {
+    if (current.maxWeightLbs > (previous.maxWeightLbs || 0)) pbs.push('Heaviest weight');
+    if (current.maxReps > (previous.maxReps || 0)) pbs.push('Most reps');
+    if (current.bestSetVolumeLbs > (previous.bestSetVolumeLbs || 0)) pbs.push('Best set volume');
+    if (current.bestEstimated1RmLbs > (previous.bestEstimated1RmLbs || 0)) pbs.push('Estimated 1RM');
+  } else {
+    if (current.longestDistanceMeters > (previous.longestDistanceMeters || 0)) pbs.push('Longest distance');
+    if (current.longestDurationSeconds > (previous.longestDurationSeconds || 0)) pbs.push('Longest duration');
+    if (current.fastestPaceSecondsPerKm > 0 &&
+        (!previous.fastestPaceSecondsPerKm || current.fastestPaceSecondsPerKm < previous.fastestPaceSecondsPerKm)) {
+      pbs.push('Fastest pace');
+    }
+  }
+  return pbs;
+}
+
+function getPeriodWeightEntries(dates) {
+  return dates.map(date => ({ date, weightLbs: getWeightForDate(date) }))
+    .filter(entry => Number.isFinite(entry.weightLbs) && entry.weightLbs > 0);
+}
+
+function calculateReportWeightPace(weightEntries) {
+  if (weightEntries.length < 2) {
+    return { start: weightEntries[0] || null, end: weightEntries[weightEntries.length - 1] || null, actualWeeklyRateLbs: null };
+  }
+  const start = weightEntries[0];
+  const end = weightEntries[weightEntries.length - 1];
+  const elapsedDays = getUtcDayNumber(end.date) - getUtcDayNumber(start.date);
+  const actualWeeklyRateLbs = elapsedDays > 0
+    ? ((end.weightLbs - start.weightLbs) / elapsedDays) * 7
+    : null;
+  return { start, end, actualWeeklyRateLbs };
+}
+
+function getReportPaceStatus(actualRate, targetRate) {
+  if (!Number.isFinite(actualRate) || !Number.isFinite(targetRate)) return 'Insufficient data';
+  const directionalDifference = Math.sign(targetRate || 1) * (actualRate - targetRate);
+  const tolerance = Math.max(0.1, Math.abs(targetRate) * 0.2);
+  if (Math.abs(directionalDifference) <= tolerance) return 'On Pace';
+  return directionalDifference > 0 ? 'Slightly Ahead' : 'Slightly Behind';
+}
+
+function calculateProgressReport(report) {
+  const dates = report.dates;
+  const dateSet = new Set(dates);
+  const sessions = (appData.workoutHistory || [])
+    .filter(session => dateSet.has(session.date))
+    .sort((a, b) => a.date.localeCompare(b.date) || (Number(a.timestamp) || 0) - (Number(b.timestamp) || 0));
+  const previousSessions = (appData.workoutHistory || [])
+    .filter(session => session.date < report.startDate);
+  const scheduledDays = dates.filter(date => getScheduleStatusForDate(date).isWorkoutDay).length;
+  const workoutDates = new Set(sessions.map(session => session.date));
+  const completedScheduledDays = Array.from(workoutDates)
+    .filter(date => getScheduleStatusForDate(date).isWorkoutDay).length;
+  const completionPercent = scheduledDays
+    ? Math.round((completedScheduledDays / scheduledDays) * 100)
+    : 0;
+
+  const routineTypeCounts = { strength: 0, cardio: 0, mixed: 0 };
+  const routineTypeTimes = { strength: 0, cardio: 0, mixed: 0 };
+  sessions.forEach(session => {
+    const type = getRoutineTypeForWorkout(session);
+    routineTypeCounts[type]++;
+    routineTypeTimes[type] += parseWorkoutDurationSeconds(session.durationStr);
+  });
+  const activeWorkoutSeconds = sessions.reduce((total, session) =>
+    total + parseWorkoutDurationSeconds(session.durationStr), 0);
+
+  const loggingDates = dates.filter(date => {
+    const nutrition = appData.logs[date];
+    const pushPull = getPushPullDay(date);
+    return (Array.isArray(nutrition) && nutrition.length > 0) ||
+      workoutDates.has(date) ||
+      pushPull.pushUps > 0 ||
+      pushPull.pullUps > 0 ||
+      getWeightForDate(date) !== null;
+  });
+  const loggedDayNumbers = loggingDates.map(getUtcDayNumber).sort((a, b) => a - b);
+  let longestLoggingStreak = 0;
+  let currentLoggingStreak = 0;
+  let previousDay = null;
+  loggedDayNumbers.forEach(day => {
+    currentLoggingStreak = previousDay !== null && day === previousDay + 1
+      ? currentLoggingStreak + 1
+      : 1;
+    longestLoggingStreak = Math.max(longestLoggingStreak, currentLoggingStreak);
+    previousDay = day;
+  });
+
+  const strength = collectStrengthReportExercises(sessions);
+  const previousStrength = collectStrengthReportExercises(previousSessions).exercises;
+  const previousStrengthByKey = new Map(previousStrength.map(exercise => [exercise.key, exercise]));
+  strength.exercises.forEach(exercise => {
+    exercise.newPBs = getReportExercisePBs(exercise, previousStrengthByKey.get(exercise.key) || {}, 'strength');
+  });
+  const topStrengthExercises = [...strength.exercises]
+    .sort((a, b) => b.totalVolumeLbs - a.totalVolumeLbs || b.sets - a.sets)
+    .slice(0, 5);
+  const strengthPBs = strength.exercises.flatMap(exercise =>
+    exercise.newPBs.map(pb => ({ name: exercise.name, label: pb, exercise }))
+  );
+
+  const cardio = collectCardioReportExercises(sessions);
+  const previousCardio = collectCardioReportExercises(previousSessions).exercises;
+  const previousCardioByKey = new Map(previousCardio.map(exercise => [exercise.key, exercise]));
+  cardio.exercises.forEach(exercise => {
+    exercise.newPBs = getReportExercisePBs(exercise, previousCardioByKey.get(exercise.key) || {}, 'cardio');
+  });
+
+  let pushUps = 0;
+  let pullUps = 0;
+  let pushGoalDays = 0;
+  let pullGoalDays = 0;
+  let bothPushPullGoalDays = 0;
+  dates.forEach(date => {
+    const day = appData.pushPull.logs[date] || {};
+    const totals = getPushPullDay(date);
+    pushUps += totals.pushUps;
+    pullUps += totals.pullUps;
+    const goals = day.goals || {};
+    const pushGoal = Number(goals.pushUps || appData.pushPull.goals.pushUps) || 0;
+    const pullGoal = Number(goals.pullUps || appData.pushPull.goals.pullUps) || 0;
+    const pushHit = pushGoal > 0 && totals.pushUps >= pushGoal;
+    const pullHit = pullGoal > 0 && totals.pullUps >= pullGoal;
+    if (pushHit) pushGoalDays++;
+    if (pullHit) pullGoalDays++;
+    if (pushHit && pullHit) bothPushPullGoalDays++;
+  });
+
+  let totalCalories = 0;
+  let totalTargetCalories = 0;
+  let totalTargetCaloriesOnLoggedDays = 0;
+  let totalProtein = 0;
+  let totalCarbs = 0;
+  let totalFat = 0;
+  let loggedNutritionDays = 0;
+  let daysWithinCalorieTarget = 0;
+  dates.forEach(date => {
+    const nutrition = appData.logs[date] || [];
+    const dayTotals = nutrition.reduce((totals, item) => ({
+      calories: totals.calories + (Number(item.calories) || 0),
+      protein: totals.protein + (Number(item.protein) || 0),
+      carbs: totals.carbs + (Number(item.carbs) || 0),
+      fat: totals.fat + (Number(item.fat) || 0)
+    }), { calories: 0, protein: 0, carbs: 0, fat: 0 });
+    totalCalories += dayTotals.calories;
+    const dailyTarget = getDailyCalorieTarget(date);
+    totalTargetCalories += dailyTarget;
+    if (nutrition.length > 0) {
+      loggedNutritionDays++;
+      totalTargetCaloriesOnLoggedDays += dailyTarget;
+      totalProtein += dayTotals.protein;
+      totalCarbs += dayTotals.carbs;
+      totalFat += dayTotals.fat;
+      if (Math.abs(dayTotals.calories - dailyTarget) <= 150) daysWithinCalorieTarget++;
+    }
+  });
+
+  const weightEntries = getPeriodWeightEntries(dates);
+  const weightPace = calculateReportWeightPace(weightEntries);
+  const goalMetrics = calculateGoalPlanMetrics();
+  const paceStatus = goalMetrics.valid
+    ? getReportPaceStatus(weightPace.actualWeeklyRateLbs, goalMetrics.weeklyRateLbs)
+    : 'Goal plan not set';
+  let goalEta = null;
+  if (goalMetrics.valid && weightPace.end && goalMetrics.weeklyRateLbs !== 0) {
+    const weeksRemaining = (appData.caloriePlan.goalWeightLbs - weightPace.end.weightLbs) / goalMetrics.weeklyRateLbs;
+    if (Number.isFinite(weeksRemaining) && weeksRemaining >= 0) {
+      const etaDay = getUtcDayNumber(weightPace.end.date) + Math.ceil(weeksRemaining * 7);
+      goalEta = getDateStringFromUtcDay(etaDay);
+    }
+  }
+
+  return {
+    days: dates.length,
+    sessions,
+    sessionCount: sessions.length,
+    scheduledDays,
+    completedScheduledDays,
+    completionPercent,
+    routineTypeCounts,
+    routineTypeTimes,
+    activeWorkoutSeconds,
+    loggingDays: loggingDates.length,
+    longestLoggingStreak,
+    strength,
+    topStrengthExercises,
+    strengthPBs,
+    cardio,
+    pushUps,
+    pullUps,
+    pushGoalDays,
+    pullGoalDays,
+    bothPushPullGoalDays,
+    totalCalories,
+    averageCalories: loggedNutritionDays ? totalCalories / loggedNutritionDays : null,
+    averageTargetCalories: loggedNutritionDays
+      ? totalTargetCaloriesOnLoggedDays / loggedNutritionDays
+      : (dates.length ? totalTargetCalories / dates.length : 0),
+    loggedNutritionDays,
+    daysWithinCalorieTarget,
+    averageProtein: loggedNutritionDays ? totalProtein / loggedNutritionDays : null,
+    averageCarbs: loggedNutritionDays ? totalCarbs / loggedNutritionDays : null,
+    averageFat: loggedNutritionDays ? totalFat / loggedNutritionDays : null,
+    weightEntries,
+    weightPace,
+    goalMetrics,
+    paceStatus,
+    goalEta
+  };
+}
+
+function renderReportStat(label, value, detail = '') {
+  return `
+    <div class="progress-report-stat">
+      <div class="progress-report-stat-label">${escapeHtml(label)}</div>
+      <div class="progress-report-stat-value">${escapeHtml(String(value))}</div>
+      ${detail ? `<div class="progress-report-muted">${escapeHtml(detail)}</div>` : ''}
+    </div>
+  `;
+}
+
+function renderProgressReport(report) {
+  const stats = calculateProgressReport(report);
+  const title = report.type === 'weekly' ? 'Weekly Progress Report' : 'Monthly Progress Report';
+  document.getElementById('progress-report-title').textContent = title;
+
+  const routineTypeBreakdown = Object.keys(stats.routineTypeCounts)
+    .filter(type => stats.routineTypeCounts[type] > 0)
+    .map(type => `
+      <div class="progress-report-list-item routine-type-${type}" style="border-left: 3px solid ${ROUTINE_TYPE_META[type].color};">
+        ${getRoutineTypeBadgeHtml(type)}
+        <span>${stats.routineTypeCounts[type]} workouts • ${formatReportDuration(stats.routineTypeTimes[type])}</span>
+      </div>
+    `).join('') || '<p class="progress-report-muted">No workouts logged in this period.</p>';
+
+  const strengthPBList = stats.strengthPBs.length
+    ? `<ul class="progress-report-list">${stats.strengthPBs.map(item => `
+        <li class="progress-report-list-item">
+          <strong>${escapeHtml(item.name)}</strong> — ${escapeHtml(item.label)}
+          <span class="progress-report-pb">New PB</span>
+        </li>
+      `).join('')}</ul>`
+    : '<p class="progress-report-muted">No new strength PBs this period.</p>';
+
+  const topStrengthList = stats.topStrengthExercises.length
+    ? `<ul class="progress-report-list">${stats.topStrengthExercises.map(exercise => {
+        const unit = appData.caloriePlan.weightUnit === 'kg' ? 'kg' : 'lb';
+        const volume = weightFromLbs(exercise.totalVolumeLbs, unit === 'kg' ? 'kg' : 'lbs');
+        const pb = exercise.newPBs.length
+            ? `<span class="progress-report-pb">New PB: ${escapeHtml(exercise.newPBs.join(', '))}</span>`
+          : '';
+        return `
+          <li class="progress-report-list-item">
+            <strong>${escapeHtml(exercise.name)}</strong> ${pb}
+              <div class="progress-report-muted">${exercise.sets} sets • ${exercise.reps} reps • ${formatReportNumber(volume, 0)} ${unit}·reps • Max ${formatReportWeight(exercise.maxWeightLbs)} • Max reps ${exercise.maxReps} • Best set volume ${formatReportNumber(weightFromLbs(exercise.bestSetVolumeLbs, unit === 'kg' ? 'kg' : 'lbs'), 0)} ${unit}·reps</div>
+          </li>
+        `;
+      }).join('')}</ul>`
+    : '<p class="progress-report-muted">No strength sets logged in this period.</p>';
+
+  const cardioExerciseList = stats.cardio.exercises.length
+    ? `<ul class="progress-report-list">${stats.cardio.exercises.map(exercise => {
+        const pb = exercise.newPBs.length
+          ? `<span class="progress-report-pb">New PB: ${escapeHtml(exercise.newPBs.join(', '))}</span>`
+          : '';
+        return `
+          <li class="progress-report-list-item">
+            <strong>${escapeHtml(exercise.name)}</strong> ${pb}
+            <div class="progress-report-muted">${formatReportCardioDistance(exercise.totalDistanceByUnit)} • ${formatReportDuration(exercise.totalTimeSeconds)}</div>
+            <div class="progress-report-muted">Longest: ${formatReportNumber(exercise.longestDistanceMeters / (exercise.preferredUnit === 'km' ? 1000 : 1), 2)} ${exercise.preferredUnit} • Longest duration: ${formatReportDuration(exercise.longestDurationSeconds)} • Best pace: ${formatReportCardioPace(exercise.fastestPaceSecondsPerKm, exercise.preferredUnit)}</div>
+          </li>
+        `;
+      }).join('')}</ul>`
+    : '<p class="progress-report-muted">No time-and-distance sets logged in this period.</p>';
+
+  const weightStart = stats.weightPace.start
+    ? formatWeightDisplay(stats.weightPace.start.weightLbs)
+    : '—';
+  const weightEnd = stats.weightPace.end
+    ? formatWeightDisplay(stats.weightPace.end.weightLbs)
+    : '—';
+  const weightChange = stats.weightPace.start && stats.weightPace.end
+    ? formatReportSignedWeight(stats.weightPace.end.weightLbs - stats.weightPace.start.weightLbs)
+    : '—';
+  const targetRate = stats.goalMetrics.valid
+    ? formatReportWeeklyRate(stats.goalMetrics.weeklyRateLbs)
+    : 'Goal Plan not set';
+  const actualRate = Number.isFinite(stats.weightPace.actualWeeklyRateLbs)
+    ? formatReportWeeklyRate(stats.weightPace.actualWeeklyRateLbs)
+    : 'Need two dated weights';
+  const paceClass = stats.paceStatus === 'On Pace'
+    ? 'on-pace'
+    : stats.paceStatus === 'Slightly Ahead' ? 'ahead' : stats.paceStatus === 'Slightly Behind' ? 'behind' : '';
+
+  const body = document.getElementById('progress-report-body');
+  body.innerHTML = `
+    <div class="progress-report-period">${escapeHtml(report.label)} • ${escapeHtml(report.startDate)} – ${escapeHtml(report.endDate)} • ${stats.days} days</div>
+
+    <section class="progress-report-section">
+      <h3>Overview &amp; Consistency</h3>
+      <div class="progress-report-stat-grid">
+        ${renderReportStat('Workouts completed / scheduled', `${stats.completedScheduledDays} / ${stats.scheduledDays}`, `${stats.completionPercent}% schedule completion • ${stats.sessionCount} total sessions`)}
+        ${renderReportStat('Active workout time', formatReportDuration(stats.activeWorkoutSeconds))}
+        ${renderReportStat('Days logged', `${stats.loggingDays} / ${stats.days}`, `Longest logging streak: ${stats.longestLoggingStreak} days`)}
+      </div>
+      <div class="progress-report-list">${routineTypeBreakdown}</div>
+    </section>
+
+    <section class="progress-report-section">
+      <h3>Strength Totals &amp; PBs</h3>
+      <div class="progress-report-stat-grid">
+        ${renderReportStat('Total volume', `${formatReportNumber(weightFromLbs(stats.strength.totalVolumeLbs, appData.caloriePlan.weightUnit), 0)} ${appData.caloriePlan.weightUnit}·reps`)}
+        ${renderReportStat('Sets completed', stats.strength.totalSets)}
+        ${renderReportStat('Total reps', stats.strength.totalReps)}
+      </div>
+      <h4>New Personal Bests</h4>
+      ${strengthPBList}
+      <h4>Top Exercises</h4>
+      ${topStrengthList}
+    </section>
+
+    <section class="progress-report-section">
+      <h3>Cardio Totals &amp; PBs</h3>
+      <div class="progress-report-stat-grid">
+        ${renderReportStat('Total distance', `${formatReportNumber(stats.cardio.totalDistanceMeters / 1000, 2)} km`, formatReportCardioDistance(stats.cardio.totalDistanceByUnit))}
+        ${renderReportStat('Total cardio time', formatReportDuration(stats.cardio.totalTimeSeconds))}
+      </div>
+      ${cardioExerciseList}
+    </section>
+
+    <section class="progress-report-section">
+      <h3>Daily Push/Pull Totals</h3>
+      <div class="progress-report-stat-grid">
+        ${renderReportStat('Push-ups', `${formatReportNumber(stats.pushUps, 0)} reps`, `Goal hit ${stats.pushGoalDays} / ${stats.days} days`)}
+        ${renderReportStat('Pull-ups', `${formatReportNumber(stats.pullUps, 0)} reps`, `Goal hit ${stats.pullGoalDays} / ${stats.days} days`)}
+        ${renderReportStat('Both goals hit', `${stats.bothPushPullGoalDays} / ${stats.days} days`)}
+      </div>
+    </section>
+
+    <section class="progress-report-section">
+      <h3>Nutrition &amp; Calories</h3>
+      <div class="progress-report-stat-grid">
+        ${renderReportStat('Avg calories / target', stats.loggedNutritionDays ? `${formatReportNumber(stats.averageCalories, 0)} / ${formatReportNumber(stats.averageTargetCalories, 0)} kcal` : 'No nutrition logs', stats.loggedNutritionDays ? `${stats.averageCalories - stats.averageTargetCalories >= 0 ? '+' : ''}${formatReportNumber(stats.averageCalories - stats.averageTargetCalories, 0)} kcal on logged days` : '')}
+        ${renderReportStat('Nutrition days logged', `${stats.loggedNutritionDays} / ${stats.days}`, `${stats.daysWithinCalorieTarget} logged days within ±150 kcal`)}
+        ${renderReportStat('Average macros', stats.loggedNutritionDays ? `P ${formatReportNumber(stats.averageProtein, 0)}g • C ${formatReportNumber(stats.averageCarbs, 0)}g • F ${formatReportNumber(stats.averageFat, 0)}g` : '—', 'Per nutrition-logged day')}
+      </div>
+    </section>
+
+    <section class="progress-report-section">
+      <h3>Weight &amp; Goal Pace</h3>
+      <div class="progress-report-stat-grid">
+        ${renderReportStat('Start → End weight', `${weightStart} → ${weightEnd}`, `Net change: ${weightChange}`)}
+        ${renderReportStat('Actual weekly change', actualRate)}
+        ${renderReportStat('Goal weekly rate', targetRate)}
+      </div>
+      <div class="progress-report-pace ${paceClass}">${escapeHtml(stats.paceStatus)}</div>
+      ${stats.goalEta ? `<div class="progress-report-muted">Estimated goal date: ${escapeHtml(formatReportShortDate(stats.goalEta, true))}</div>` : ''}
+    </section>
+  `;
+  document.getElementById('progress-report-modal').classList.remove('hidden');
+}
+
+function closeProgressReport() {
+  document.getElementById('progress-report-modal').classList.add('hidden');
+}
+
+function setupProgressReportControls() {
+  document.getElementById('progress-report-back-btn').addEventListener('click', closeProgressReport);
+  document.getElementById('close-progress-report-btn').addEventListener('click', closeProgressReport);
+}
+
 // --- Monthly Interactive Workout Calendar & History Inspector ---
 function renderWorkoutCalendar() {
   const monthYearHeader = document.getElementById('calendar-month-year');
@@ -4636,6 +5271,8 @@ function renderWorkoutCalendar() {
     const hasNutrition = appData.logs[dateKey] && appData.logs[dateKey].length > 0;
     const pushPullTotals = getPushPullDay(dateKey);
     const hasPushPull = pushPullTotals.pushUps > 0 || pushPullTotals.pullUps > 0;
+    const reportPeriods = getAvailableProgressReportsForDate(dateKey);
+    const hasReports = reportPeriods.length > 0;
     const scheduleStatus = getScheduleStatusForDate(dateKey);
     dayCell.classList.add(scheduleStatus.isWorkoutDay ? 'scheduled-workout-day' : 'scheduled-rest-day');
     const isInDraftRange = draftRange && draftRange.startDate &&
@@ -4659,7 +5296,7 @@ function renderWorkoutCalendar() {
       : scheduleStatus.isWorkoutDay ? 'Scheduled workout day' : 'Scheduled rest day';
     dayCell.setAttribute('aria-label', `${dateKey}, ${accessibleDayType}${assignedRoutine ? `, ${assignedRoutine.name}` : ''}`);
 
-    if (hasWorkouts || hasNutrition || hasPushPull || scheduleStatus.isWorkoutDay || cycleEditorActive) {
+    if (hasWorkouts || hasNutrition || hasPushPull || hasReports || scheduleStatus.isWorkoutDay || cycleEditorActive) {
       dayCell.classList.add('has-data');
       if (hasWorkouts) dayCell.classList.add('workout-day');
 
@@ -4668,6 +5305,12 @@ function renderWorkoutCalendar() {
       if (assignedRoutine) {
         const routineType = getRoutineType(assignedRoutine);
         dotsHtml += `<div class="calendar-dot routine-assignment-dot routine-type-${routineType}" title="${escapeHtml(assignedRoutine.name)}" style="--routine-accent: ${ROUTINE_TYPE_META[routineType].color};"></div>`;
+      }
+      if (reportPeriods.some(report => report.type === 'weekly')) {
+        dotsHtml += '<div class="calendar-dot weekly-report-dot" title="Weekly Progress Report"></div>';
+      }
+      if (reportPeriods.some(report => report.type === 'monthly')) {
+        dotsHtml += '<div class="calendar-dot monthly-report-dot" title="Monthly Progress Report"></div>';
       }
       if (hasWorkouts) dotsHtml += '<div class="calendar-dot workout-dot" title="Workout logged"></div>';
       if (hasNutrition) dotsHtml += '<div class="calendar-dot nutrition-dot" title="Nutrition logged"></div>';
@@ -5062,6 +5705,30 @@ function showDayLog(dateKey) {
     scheduledDay.appendChild(routineBadge);
   }
   workoutSection.appendChild(scheduledDay);
+
+  const progressReports = getAvailableProgressReportsForDate(dateKey);
+  if (progressReports.length > 0) {
+    const reportEntryList = document.createElement('div');
+    reportEntryList.className = 'calendar-report-entry-list';
+    progressReports.forEach(report => {
+      const reportButton = document.createElement('button');
+      reportButton.type = 'button';
+      reportButton.className = `calendar-report-entry calendar-report-entry-${report.type}`;
+      const reportLabel = document.createElement('span');
+      reportLabel.className = 'calendar-report-entry-label';
+      const reportTitle = document.createElement('strong');
+      reportTitle.textContent = report.title;
+      const reportPeriod = document.createElement('span');
+      reportPeriod.className = 'progress-report-muted';
+      reportPeriod.textContent = `${report.startDate} – ${report.endDate}`;
+      reportLabel.append(reportTitle, reportPeriod);
+      reportButton.append(reportLabel);
+      reportButton.append(document.createTextNode('›'));
+      reportButton.addEventListener('click', () => renderProgressReport(report));
+      reportEntryList.appendChild(reportButton);
+    });
+    workoutSection.appendChild(reportEntryList);
+  }
 
   contentEl.appendChild(workoutSection);
   container.classList.remove('hidden');
