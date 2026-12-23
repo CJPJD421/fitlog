@@ -714,8 +714,15 @@ function switchTab(targetTabId) {
     if (pushPullFab) pushPullFab.classList.add('hidden');
     if (targetTabId === 'nutrition-tab') headerTitle.textContent = 'Nutrition';
     else if (targetTabId === 'workouts-tab') headerTitle.textContent = 'Workouts';
-    else if (targetTabId === 'calendar-tab') headerTitle.textContent = 'Calendar';
-    else if (targetTabId === 'settings-tab') headerTitle.textContent = 'Settings';
+    else if (targetTabId === 'calendar-tab') {
+      headerTitle.textContent = 'Calendar';
+      selectedCalendarDateStr = getTodayDateStr();
+      const [year, month] = selectedCalendarDateStr.split('-').map(Number);
+      calendarYear = year;
+      calendarMonth = month - 1;
+      renderWorkoutCalendar();
+      showDayLog(selectedCalendarDateStr);
+    } else if (targetTabId === 'settings-tab') headerTitle.textContent = 'Settings';
     else if (targetTabId === 'push-pull-tab') {
       headerTitle.textContent = 'Push/Pull';
       renderPushPullTracker();
@@ -7062,7 +7069,13 @@ function renderWorkoutCalendar() {
 
   const dateObj = new Date(calendarYear, calendarMonth, 1);
   const monthName = dateObj.toLocaleString('default', { month: 'long' });
-  monthYearHeader.textContent = `${monthName} ${calendarYear}`;
+  const selectedDate = selectedCalendarDateStr ? new Date(`${selectedCalendarDateStr}T00:00:00`) : null;
+  const selectedDateIsInDisplayedMonth = selectedDate &&
+    selectedDate.getFullYear() === calendarYear &&
+    selectedDate.getMonth() === calendarMonth;
+  monthYearHeader.textContent = selectedDateIsInDisplayedMonth
+    ? selectedDate.toLocaleDateString('default', { month: 'long', day: 'numeric', year: 'numeric' })
+    : `${monthName} ${calendarYear}`;
 
   grid.innerHTML = '';
 
