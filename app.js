@@ -27,6 +27,7 @@ const defaultData = {
     startDate: getTodayDateStr(),
     routineIdsByIndex: []
   },
+  extraRoutinesByDate: {},
   caloriePlan: {
     active: false,
     activityMode: 'manual',
@@ -339,9 +340,32 @@ function normalizeScheduleData(data) {
     ? schedule.name.trim()
     : 'Workout Cycle';
   schedule.routineIdsByIndex = Array.isArray(schedule.routineIdsByIndex)
-    ? schedule.routineIdsByIndex.map(routineId => typeof routineId === 'string' && routineId.trim() ? routineId : null)
+    ? schedule.routineIdsByIndex.map(value => {
+      const routineIds = Array.isArray(value) ? value : [value && typeof value === 'object' ? value.routineId : value];
+      return [...new Set(routineIds.filter(routineId => typeof routineId === 'string' && routineId.trim()))];
+    })
     : [];
+  if (!schedule.routineIdsByIndex.some(routineIds => routineIds.length) &&
+      typeof source.routineId === 'string' && source.routineId.trim()) {
+    const pattern = Array.isArray(source.pattern) ? source.pattern : [];
+    const workoutIndex = pattern.findIndex(day => day === 'workout');
+    schedule.routineIdsByIndex[workoutIndex >= 0 ? workoutIndex : 0] = [source.routineId];
+  }
   return schedule;
+}
+
+function normalizeExtraRoutinesByDate(data) {
+  const source = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  return Object.keys(source).reduce((normalized, dateKey) => {
+    const routineIds = source[dateKey];
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey) ||
+        !Number.isFinite(getUtcDayNumber(dateKey)) ||
+        !Array.isArray(routineIds)) return normalized;
+    normalized[dateKey] = [...new Set(routineIds.filter(routineId =>
+      typeof routineId === 'string' && routineId.trim()
+    ))];
+    return normalized;
+  }, {});
 }
 
 // Format date string for user friendly display
@@ -386,6 +410,7 @@ function loadData() {
         profile: normalizeProfileData(parsed.profile),
         weightLogs: normalizeWeightLogs(parsed.weightLogs),
         schedule: normalizeScheduleData(parsed.schedule),
+        extraRoutinesByDate: normalizeExtraRoutinesByDate(parsed.extraRoutinesByDate),
         caloriePlan: normalizeCaloriePlan(parsed.caloriePlan),
         targets: { ...defaultData.targets, ...parsed.targets },
         settings: { ...defaultData.settings, ...parsed.settings },
@@ -421,7 +446,11 @@ function loadData() {
         !Array.isArray(sourceSchedule.pattern) ||
         sourceSchedule.pattern.length !== schedulePattern.length ||
         !Array.isArray(sourceSchedule.routineIdsByIndex) ||
-        sourceSchedule.routineIdsByIndex.length !== schedulePattern.length;
+        sourceSchedule.routineIdsByIndex.length !== schedulePattern.length ||
+        sourceSchedule.routineIdsByIndex.some(routineIds => !Array.isArray(routineIds)) ||
+        !parsed.extraRoutinesByDate ||
+        typeof parsed.extraRoutinesByDate !== 'object' ||
+        Array.isArray(parsed.extraRoutinesByDate);
       if (routineTypesMigrated || scheduleNeedsMigration) saveData();
     } else {
       appData = {
@@ -429,6 +458,7 @@ function loadData() {
         profile: normalizeProfileData(defaultData.profile),
         weightLogs: normalizeWeightLogs(defaultData.weightLogs),
         schedule: normalizeScheduleData(defaultData.schedule),
+        extraRoutinesByDate: normalizeExtraRoutinesByDate(defaultData.extraRoutinesByDate),
         caloriePlan: normalizeCaloriePlan(defaultData.caloriePlan),
         pushPull: normalizePushPullData(defaultData.pushPull)
       };
@@ -442,6 +472,7 @@ function loadData() {
       profile: normalizeProfileData(defaultData.profile),
       weightLogs: normalizeWeightLogs(defaultData.weightLogs),
       schedule: normalizeScheduleData(defaultData.schedule),
+      extraRoutinesByDate: normalizeExtraRoutinesByDate(defaultData.extraRoutinesByDate),
       caloriePlan: normalizeCaloriePlan(defaultData.caloriePlan),
       pushPull: normalizePushPullData(defaultData.pushPull)
     };
@@ -624,9 +655,10 @@ function renderHomeDashboard() {
   renderProfileAvatar();
   renderCurrentWeightBadge();
 
-  const scheduleStatus = getScheduleStatusForDate(currentDateStr);
-  const cycleSummary = getCurrentCycleWorkoutSummary(currentDateStr);
-  const workoutLoggedToday = (appData.workoutHistory || []).some(w => w.date === currentDateStr);
+  const scheduleDateStr = getTodayDateStr();
+  const scheduleStatus = getScheduleStatusForDate(scheduleDateStr);
+  const cycleSummary = getCurrentCycleWorkoutSummary(scheduleDateStr);
+  const workoutLoggedToday = (appData.workoutHistory || []).some(w => w.date === scheduleDateStr);
   const cycleTitleEl = document.getElementById('home-window-title');
   if (cycleTitleEl) cycleTitleEl.textContent = scheduleStatus.cycleName;
 
@@ -640,6 +672,9 @@ function renderHomeDashboard() {
         statusEl.textContent = `Workout Due • Day ${scheduleStatus.cycleDay} of ${scheduleStatus.patternLength}`;
         statusEl.style.color = '#f59e0b';
       }
+    } else if (scheduleStatus.routines.length) {
+      statusEl.textContent = workoutLoggedToday ? 'Extra Workout Completed' : 'Extra Workout Scheduled';
+      statusEl.style.color = workoutLoggedToday ? 'var(--primary)' : '#f59e0b';
     } else {
       statusEl.textContent = `Rest Day • Day ${scheduleStatus.cycleDay} of ${scheduleStatus.patternLength}`;
       statusEl.style.color = '#3b82f6';
@@ -668,30 +703,28 @@ function renderHomeDashboard() {
   // Workout Window Compact Bar
   const windowSubEl = document.getElementById('home-cycle-text');
   if (windowSubEl) {
-    windowSubEl.textContent = `Day ${scheduleStatus.cycleDay} of ${scheduleStatus.patternLength} • ${scheduleStatus.isWorkoutDay ? 'Workout Day' : 'Rest Day'}`;
+    const dayLabel = scheduleStatus.isWorkoutDay
+      ? 'Workout Day'
+      : scheduleStatus.routines.length ? 'Extra Workout' : 'Rest Day';
+    windowSubEl.textContent = `Day ${scheduleStatus.cycleDay} of ${scheduleStatus.patternLength} • ${dayLabel}`;
   }
 
   const assignmentLabel = document.getElementById('home-cycle-assignment-label');
-  const assignmentBadge = document.getElementById('home-cycle-routine-badge');
-  const startRoutineButton = document.getElementById('home-cycle-start-routine');
-  if (assignmentLabel && assignmentBadge && startRoutineButton) {
-    if (!scheduleStatus.isWorkoutDay) {
-      assignmentLabel.textContent = 'Rest Day';
-      assignmentBadge.classList.add('hidden');
-      startRoutineButton.classList.add('hidden');
-      delete startRoutineButton.dataset.routineId;
-    } else if (scheduleStatus.routine) {
-      assignmentLabel.textContent = scheduleStatus.routine.name;
-      assignmentBadge.innerHTML = getRoutineTypeBadgeHtml(getRoutineType(scheduleStatus.routine));
-      assignmentBadge.classList.remove('hidden');
-      startRoutineButton.classList.remove('hidden');
-      startRoutineButton.dataset.routineId = scheduleStatus.routine.id;
-    } else {
-      assignmentLabel.textContent = 'No routine assigned';
-      assignmentBadge.classList.add('hidden');
-      startRoutineButton.classList.add('hidden');
-      delete startRoutineButton.dataset.routineId;
-    }
+  const routinesContainer = document.getElementById('home-cycle-routines');
+  if (assignmentLabel && routinesContainer) {
+    assignmentLabel.textContent = scheduleStatus.routines.length
+      ? 'Scheduled routines'
+      : scheduleStatus.isWorkoutDay ? 'No routine assigned' : 'Rest Day';
+    routinesContainer.innerHTML = scheduleStatus.routines.map(routine => {
+      const routineType = getRoutineType(routine);
+      return `<span class="home-cycle-routine-item routine-type-${routineType}">
+        <span class="routine-type-pill routine-type-${routineType}"><span class="routine-type-dot"></span>${escapeHtml(routine.name)}</span>
+        <button type="button" class="btn btn-xs btn-outline home-cycle-start-routine" data-routine-id="${escapeHtml(routine.id)}" aria-label="Start ${escapeHtml(routine.name)}">Start</button>
+      </span>`;
+    }).join('');
+    routinesContainer.querySelectorAll('.home-cycle-start-routine').forEach(button => {
+      button.addEventListener('click', () => startWorkout(button.dataset.routineId));
+    });
   }
 
   const cyclePct = Math.round((scheduleStatus.cycleDay / scheduleStatus.patternLength) * 100);
@@ -720,9 +753,9 @@ function getSchedulePattern() {
       schedule.pattern = pattern;
       const currentRoutineIds = Array.isArray(schedule.routineIdsByIndex) ? schedule.routineIdsByIndex : [];
       schedule.routineIdsByIndex = pattern.map((day, index) =>
-        day === 'workout' && typeof currentRoutineIds[index] === 'string'
+        day === 'workout' && Array.isArray(currentRoutineIds[index])
           ? currentRoutineIds[index]
-          : null
+          : []
       );
       return pattern;
     }
@@ -739,9 +772,9 @@ function getSchedulePattern() {
   schedule.pattern = pattern;
   const currentRoutineIds = Array.isArray(schedule.routineIdsByIndex) ? schedule.routineIdsByIndex : [];
   schedule.routineIdsByIndex = pattern.map((day, index) =>
-    day === 'workout' && typeof currentRoutineIds[index] === 'string'
+    day === 'workout' && Array.isArray(currentRoutineIds[index])
       ? currentRoutineIds[index]
-      : null
+      : []
   );
   return pattern;
 }
@@ -777,12 +810,17 @@ function getScheduleStatusForDate(dateStr) {
   const cycleDayIndex = ((diffDays % pattern.length) + pattern.length) % pattern.length;
   const cycleStartDay = anchorDay + cycleIndex * pattern.length;
   const isWorkoutDay = pattern[cycleDayIndex] === 'workout';
-  const mappedRoutineId = isWorkoutDay ? schedule.routineIdsByIndex[cycleDayIndex] : null;
-  const routine = mappedRoutineId
-    ? (appData.routines || []).find(item => item.id === mappedRoutineId) || null
-    : null;
+  const cycleRoutineIds = isWorkoutDay ? schedule.routineIdsByIndex[cycleDayIndex] || [] : [];
+  const cycleRoutines = cycleRoutineIds
+    .map(routineId => (appData.routines || []).find(item => item.id === routineId))
+    .filter(Boolean);
+  const resolvedDateStr = Number.isFinite(dateDay) ? dateStr : anchorDate;
+  const extraRoutines = ((appData.extraRoutinesByDate || {})[resolvedDateStr] || [])
+    .map(routineId => (appData.routines || []).find(item => item.id === routineId))
+    .filter(Boolean);
+  const routines = [...new Map([...cycleRoutines, ...extraRoutines].map(routine => [routine.id, routine])).values()];
   return {
-    dateStr: Number.isFinite(dateDay) ? dateStr : anchorDate,
+    dateStr: resolvedDateStr,
     status: isWorkoutDay ? 'workout' : 'rest',
     isWorkoutDay,
     cycleDay: cycleDayIndex + 1,
@@ -790,8 +828,12 @@ function getScheduleStatusForDate(dateStr) {
     cycleIndex: cycleDayIndex,
     cycleNumber: cycleIndex,
     patternLength: pattern.length,
-    routineId: routine ? routine.id : null,
-    routine,
+    routineIds: cycleRoutines.map(routine => routine.id),
+    routineId: cycleRoutines.length ? cycleRoutines[0].id : null,
+    routine: cycleRoutines[0] || null,
+    cycleRoutines,
+    extraRoutines,
+    routines,
     cycleName: schedule.name || 'Workout Cycle',
     cycleStartDate: getDateStringFromUtcDay(cycleStartDay),
     cycleEndDate: getDateStringFromUtcDay(cycleStartDay + pattern.length)
@@ -2153,6 +2195,7 @@ function setupBackupHandlers() {
           profile: normalizeProfileData(imported.profile),
           weightLogs: normalizeWeightLogs(imported.weightLogs),
           schedule: normalizeScheduleData(imported.schedule),
+          extraRoutinesByDate: normalizeExtraRoutinesByDate(imported.extraRoutinesByDate),
           caloriePlan: normalizeCaloriePlan(imported.caloriePlan),
           targets: { ...defaultData.targets, ...imported.targets },
           settings: { ...defaultData.settings, ...imported.settings },
@@ -3600,13 +3643,6 @@ function setupWorkoutHandlers() {
     saveActiveWorkoutDraft();
   });
 
-  document.getElementById('home-cycle-start-routine').addEventListener('click', event => {
-    const routineId = event.currentTarget.dataset.routineId;
-    if (routineId && (appData.routines || []).some(routine => routine.id === routineId)) {
-      startWorkout(routineId);
-    }
-  });
-
   // Start Empty Workout
   document.getElementById('start-empty-workout-btn').addEventListener('click', () => {
     startWorkout(null);
@@ -3899,10 +3935,14 @@ function renderRoutinesList() {
 function deleteRoutine(id) {
   appData.routines = appData.routines.filter(r => r.id !== id);
   if (Array.isArray(appData.schedule.routineIdsByIndex)) {
-    appData.schedule.routineIdsByIndex = appData.schedule.routineIdsByIndex.map(routineId =>
-      routineId === id ? null : routineId
+    appData.schedule.routineIdsByIndex = appData.schedule.routineIdsByIndex.map(routineIds =>
+      routineIds.filter(routineId => routineId !== id)
     );
   }
+  Object.keys(appData.extraRoutinesByDate || {}).forEach(dateKey => {
+    appData.extraRoutinesByDate[dateKey] = appData.extraRoutinesByDate[dateKey].filter(routineId => routineId !== id);
+    if (!appData.extraRoutinesByDate[dateKey].length) delete appData.extraRoutinesByDate[dateKey];
+  });
   saveData();
   renderAll();
   showToast('Routine deleted');
@@ -5287,13 +5327,30 @@ function calculateProgressReport(report) {
     .sort((a, b) => a.date.localeCompare(b.date) || (Number(a.timestamp) || 0) - (Number(b.timestamp) || 0));
   const previousSessions = (appData.workoutHistory || [])
     .filter(session => session.date < report.startDate);
-  const scheduledDays = dates.filter(date => getScheduleStatusForDate(date).isWorkoutDay).length;
-  const workoutDates = new Set(sessions.map(session => session.date));
-  const completedScheduledDays = Array.from(workoutDates)
-    .filter(date => getScheduleStatusForDate(date).isWorkoutDay).length;
-  const completionPercent = scheduledDays
-    ? Math.round((completedScheduledDays / scheduledDays) * 100)
+  let scheduledSessions = 0;
+  let completedScheduledSessions = 0;
+  dates.forEach(date => {
+    const status = getScheduleStatusForDate(date);
+    const daySessions = sessions.filter(session => session.date === date);
+    if (status.routines.length) {
+      scheduledSessions += status.routines.length;
+      const completedRoutineIds = new Set(daySessions.map(session => {
+        const matchedRoutine = status.routines.find(routine =>
+          (session.routineId && session.routineId === routine.id) ||
+          (!session.routineId && session.routineName === routine.name)
+        );
+        return matchedRoutine ? matchedRoutine.id : null;
+      }).filter(Boolean));
+      completedScheduledSessions += completedRoutineIds.size;
+    } else if (status.isWorkoutDay) {
+      scheduledSessions++;
+      if (daySessions.length) completedScheduledSessions++;
+    }
+  });
+  const completionPercent = scheduledSessions
+    ? Math.round((completedScheduledSessions / scheduledSessions) * 100)
     : 0;
+  const workoutDates = new Set(sessions.map(session => session.date));
 
   const routineTypeCounts = { strength: 0, cardio: 0, mixed: 0 };
   const routineTypeTimes = { strength: 0, cardio: 0, mixed: 0 };
@@ -5414,8 +5471,8 @@ function calculateProgressReport(report) {
     days: dates.length,
     sessions,
     sessionCount: sessions.length,
-    scheduledDays,
-    completedScheduledDays,
+    scheduledSessions,
+    completedScheduledSessions,
     completionPercent,
     routineTypeCounts,
     routineTypeTimes,
@@ -5539,7 +5596,7 @@ function renderProgressReport(report) {
     <section class="progress-report-section">
       <h3>Overview &amp; Consistency</h3>
       <div class="progress-report-stat-grid">
-        ${renderReportStat('Workouts completed / scheduled', `${stats.completedScheduledDays} / ${stats.scheduledDays}`, `${stats.completionPercent}% schedule completion • ${stats.sessionCount} total sessions`)}
+        ${renderReportStat('Scheduled sessions completed', `${stats.completedScheduledSessions} / ${stats.scheduledSessions}`, `${stats.completionPercent}% schedule completion • ${stats.sessionCount} total sessions`)}
         ${renderReportStat('Active workout time', formatReportDuration(stats.activeWorkoutSeconds))}
         ${renderReportStat('Days logged', `${stats.loggingDays} / ${stats.days}`, `Longest logging streak: ${stats.longestLoggingStreak} days`)}
       </div>
@@ -5664,31 +5721,33 @@ function renderWorkoutCalendar() {
     const draftIndex = isInDraftRange
       ? getUtcDayNumber(dateKey) - getUtcDayNumber(draftRange.startDate)
       : -1;
-    const draftRoutineId = draftIndex >= 0 ? draftRange.routineIdsByIndex[draftIndex] : null;
-    const assignedRoutineId = cycleEditorActive && isInDraftRange
-      ? draftRoutineId
-      : scheduleStatus.routineId;
-    const assignedRoutine = assignedRoutineId
-      ? (appData.routines || []).find(routine => routine.id === assignedRoutineId)
-      : null;
+    const draftRoutineIds = draftIndex >= 0 ? draftRange.routineIdsByIndex[draftIndex] : [];
+    const assignedCycleRoutines = cycleEditorActive && isInDraftRange
+      ? draftRoutineIds.map(routineId => (appData.routines || []).find(routine => routine.id === routineId)).filter(Boolean)
+      : scheduleStatus.cycleRoutines;
+    const assignedRoutines = [...new Map([...assignedCycleRoutines, ...scheduleStatus.extraRoutines]
+      .map(routine => [routine.id, routine])).values()];
     if (cycleEditorActive && draftState) {
       dayCell.classList.add(draftState === 'workout' ? 'cycle-draft-workout-day' : 'cycle-draft-rest-day');
     }
     const accessibleDayType = cycleEditorActive && draftState
       ? `Draft ${draftState} day`
       : scheduleStatus.isWorkoutDay ? 'Scheduled workout day' : 'Scheduled rest day';
-    dayCell.setAttribute('aria-label', `${dateKey}, ${accessibleDayType}${assignedRoutine ? `, ${assignedRoutine.name}` : ''}`);
+    dayCell.setAttribute('aria-label', `${dateKey}, ${accessibleDayType}${assignedRoutines.length
+      ? `, ${assignedRoutines.map(routine => routine.name).join(', ')}`
+      : ''}`);
 
-    if (hasWorkouts || hasNutrition || hasPushPull || hasReports || scheduleStatus.isWorkoutDay || cycleEditorActive) {
+    if (hasWorkouts || hasNutrition || hasPushPull || hasReports || scheduleStatus.isWorkoutDay ||
+        scheduleStatus.routines.length || cycleEditorActive) {
       dayCell.classList.add('has-data');
       if (hasWorkouts) dayCell.classList.add('workout-day');
 
       let dotsHtml = '<div class="calendar-dots">';
       dotsHtml += `<div class="calendar-dot ${scheduleStatus.isWorkoutDay ? 'schedule-workout-dot' : 'schedule-rest-dot'}" title="${scheduleStatus.isWorkoutDay ? 'Scheduled workout day' : 'Scheduled rest day'}"></div>`;
-      if (assignedRoutine) {
-        const routineType = getRoutineType(assignedRoutine);
-        dotsHtml += `<div class="calendar-dot routine-assignment-dot routine-type-${routineType}" title="${escapeHtml(assignedRoutine.name)}" style="--routine-accent: ${ROUTINE_TYPE_META[routineType].color};"></div>`;
-      }
+      assignedRoutines.forEach(routine => {
+        const routineType = getRoutineType(routine);
+        dotsHtml += `<div class="calendar-dot routine-assignment-dot routine-type-${routineType}" title="${escapeHtml(routine.name)}" style="--routine-accent: ${ROUTINE_TYPE_META[routineType].color};"></div>`;
+      });
       if (reportPeriods.some(report => report.type === 'weekly')) {
         dotsHtml += '<div class="calendar-dot weekly-report-dot" title="Weekly Progress Report"></div>';
       }
@@ -5710,7 +5769,7 @@ function renderWorkoutCalendar() {
         const currentState = cycleDraftStates[dateKey];
         if (!currentState) {
           cycleDraftStates[dateKey] = 'workout';
-          cycleDraftRoutineIdsByDate[dateKey] = getScheduleStatusForDate(dateKey).routineId || null;
+          cycleDraftRoutineIdsByDate[dateKey] = getScheduleStatusForDate(dateKey).cycleRoutines.map(routine => routine.id);
         } else if (currentState === 'workout') {
           cycleDraftStates[dateKey] = 'rest';
           delete cycleDraftRoutineIdsByDate[dateKey];
@@ -5747,7 +5806,7 @@ function getCycleDraftRange() {
     const dateKey = getDateStringFromUtcDay(day);
     const status = cycleDraftStates[dateKey] || 'rest';
     pattern.push(status);
-    routineIdsByIndex.push(status === 'workout' ? cycleDraftRoutineIdsByDate[dateKey] || null : null);
+    routineIdsByIndex.push(status === 'workout' ? cycleDraftRoutineIdsByDate[dateKey] || [] : []);
   }
   return { startDate, endDate, pattern, routineIdsByIndex };
 }
@@ -5786,35 +5845,52 @@ function updateCycleEditorPanel() {
   assignments.innerHTML = draftRange.pattern.map((status, index) => {
     if (status !== 'workout') return '';
     const dateKey = getDateStringFromUtcDay(startDay + index);
-    const selectedRoutineId = draftRange.routineIdsByIndex[index] || '';
-    const selectedRoutine = (appData.routines || []).find(routine => routine.id === selectedRoutineId);
-    const routineType = selectedRoutine ? getRoutineType(selectedRoutine) : null;
-    const routineBadge = selectedRoutine
-      ? `<span class="routine-type-pill routine-type-${routineType}"><span class="routine-type-dot"></span>${escapeHtml(selectedRoutine.name)}</span>`
-      : '';
+    const selectedRoutineIds = draftRange.routineIdsByIndex[index] || [];
+    const selectedRoutines = selectedRoutineIds
+      .map(routineId => (appData.routines || []).find(routine => routine.id === routineId))
+      .filter(Boolean);
+    const routineBadges = selectedRoutines.map(routine => {
+      const routineType = getRoutineType(routine);
+      return `<span class="cycle-routine-pill routine-type-${routineType}">
+        <span class="routine-type-pill routine-type-${routineType}"><span class="routine-type-dot"></span>${escapeHtml(routine.name)}</span>
+        <button type="button" class="cycle-routine-remove" data-date="${dateKey}" data-routine-id="${escapeHtml(routine.id)}" aria-label="Remove ${escapeHtml(routine.name)} from cycle day ${index + 1}">&times;</button>
+      </span>`;
+    }).join('');
     const options = (appData.routines || []).map(routine => `
-      <option value="${escapeHtml(routine.id)}" ${routine.id === selectedRoutineId ? 'selected' : ''}>
+      <option value="${escapeHtml(routine.id)}">
         ${escapeHtml(routine.name)} (${ROUTINE_TYPE_META[getRoutineType(routine)].label})
       </option>
     `).join('');
     return `
-      <div class="cycle-routine-assignment ${routineType ? `routine-type-${routineType}` : ''}">
+      <div class="cycle-routine-assignment">
         <div class="cycle-routine-assignment-label">
           <strong>Day ${index + 1}</strong>
           <span>${dateKey}</span>
-          ${routineBadge}
         </div>
-        <select class="full-select cycle-routine-select" data-date="${dateKey}" aria-label="Routine for cycle day ${index + 1}">
-          <option value="" ${selectedRoutineId ? '' : 'selected'}>None / Any</option>
+        <div class="cycle-routine-controls">
+          <div class="cycle-routine-pills">${routineBadges || '<span class="section-desc">No routines assigned</span>'}</div>
+          <select class="full-select cycle-routine-select" data-date="${dateKey}" aria-label="Add routine for cycle day ${index + 1}">
+          <option value="" selected>+ Add Routine</option>
           ${options}
-        </select>
+          </select>
+        </div>
       </div>
     `;
   }).join('');
 
   assignments.querySelectorAll('.cycle-routine-select').forEach(select => {
     select.addEventListener('change', () => {
-      cycleDraftRoutineIdsByDate[select.dataset.date] = select.value || null;
+      const routineIds = cycleDraftRoutineIdsByDate[select.dataset.date] || [];
+      if (select.value && !routineIds.includes(select.value)) routineIds.push(select.value);
+      cycleDraftRoutineIdsByDate[select.dataset.date] = routineIds;
+      updateCycleEditorPanel();
+      renderWorkoutCalendar();
+    });
+  });
+  assignments.querySelectorAll('.cycle-routine-remove').forEach(button => {
+    button.addEventListener('click', () => {
+      cycleDraftRoutineIdsByDate[button.dataset.date] =
+        (cycleDraftRoutineIdsByDate[button.dataset.date] || []).filter(routineId => routineId !== button.dataset.routineId);
       updateCycleEditorPanel();
       renderWorkoutCalendar();
     });
@@ -6077,16 +6153,73 @@ function showDayLog(dateKey) {
   }
 
   const scheduleStatus = getScheduleStatusForDate(dateKey);
-  const scheduledDay = document.createElement('p');
+  const scheduledDay = document.createElement('div');
   scheduledDay.className = 'section-desc calendar-schedule-status';
-  scheduledDay.textContent = `${scheduleStatus.cycleName}: ${scheduleStatus.isWorkoutDay ? 'Workout Day' : 'Rest Day'} • Day ${scheduleStatus.cycleDay} of ${scheduleStatus.patternLength}`;
-  if (scheduleStatus.routine) {
+  const scheduledHeading = document.createElement('p');
+  scheduledHeading.textContent = `${scheduleStatus.cycleName}: ${scheduleStatus.isWorkoutDay ? 'Workout Day' : 'Rest Day'} • Day ${scheduleStatus.cycleDay} of ${scheduleStatus.patternLength}`;
+  scheduledDay.appendChild(scheduledHeading);
+  const routineList = document.createElement('div');
+  routineList.className = 'calendar-scheduled-routines';
+  scheduleStatus.routines.forEach(routine => {
     const routineBadge = document.createElement('span');
-    const routineType = getRoutineType(scheduleStatus.routine);
+    const routineType = getRoutineType(routine);
     routineBadge.className = `routine-type-pill routine-type-${routineType} calendar-routine-assignment`;
-    routineBadge.innerHTML = `<span class="routine-type-dot"></span>${escapeHtml(scheduleStatus.routine.name)}`;
-    scheduledDay.appendChild(routineBadge);
-  }
+    const isCycleRoutine = scheduleStatus.cycleRoutines.some(cycleRoutine => cycleRoutine.id === routine.id);
+    const isExtraRoutine = scheduleStatus.extraRoutines.some(extraRoutine => extraRoutine.id === routine.id);
+    const assignmentSource = isCycleRoutine && isExtraRoutine ? 'Cycle + Extra' : isCycleRoutine ? 'Cycle' : 'Extra';
+    routineBadge.innerHTML = `<span class="routine-type-dot"></span>${escapeHtml(routine.name)} <span class="calendar-routine-source">${assignmentSource}</span>`;
+    if (isExtraRoutine) {
+      const removeButton = document.createElement('button');
+      removeButton.type = 'button';
+      removeButton.className = 'calendar-extra-routine-remove';
+      removeButton.textContent = '×';
+      removeButton.setAttribute('aria-label', `Remove ${routine.name} from this date`);
+      removeButton.addEventListener('click', () => {
+        appData.extraRoutinesByDate[dateKey] = (appData.extraRoutinesByDate[dateKey] || [])
+          .filter(routineId => routineId !== routine.id);
+        if (!appData.extraRoutinesByDate[dateKey].length) delete appData.extraRoutinesByDate[dateKey];
+        saveData();
+        renderAll();
+        showDayLog(dateKey);
+      });
+      routineBadge.appendChild(removeButton);
+    }
+    routineList.appendChild(routineBadge);
+  });
+  if (routineList.childElementCount) scheduledDay.appendChild(routineList);
+
+  const availableRoutines = (appData.routines || []).filter(routine =>
+    !scheduleStatus.routines.some(scheduledRoutine => scheduledRoutine.id === routine.id)
+  );
+  const addRoutineControls = document.createElement('div');
+  addRoutineControls.className = 'calendar-add-routine-controls';
+  const routineSelect = document.createElement('select');
+  routineSelect.className = 'full-select';
+  routineSelect.setAttribute('aria-label', 'Select a routine to add to this date');
+  routineSelect.innerHTML = '<option value="">+ Add Routine</option>' +
+    availableRoutines.map(routine =>
+      `<option value="${escapeHtml(routine.id)}">${escapeHtml(routine.name)} (${ROUTINE_TYPE_META[getRoutineType(routine)].label})</option>`
+    ).join('');
+  const addRoutineButton = document.createElement('button');
+  addRoutineButton.type = 'button';
+  addRoutineButton.className = 'btn btn-xs btn-outline';
+  addRoutineButton.textContent = 'Add';
+  addRoutineButton.disabled = true;
+  routineSelect.addEventListener('change', () => {
+    addRoutineButton.disabled = !routineSelect.value;
+  });
+  addRoutineButton.addEventListener('click', () => {
+    const routineId = routineSelect.value;
+    if (!routineId || !availableRoutines.some(routine => routine.id === routineId)) return;
+    if (!appData.extraRoutinesByDate) appData.extraRoutinesByDate = {};
+    appData.extraRoutinesByDate[dateKey] = [...new Set([...(appData.extraRoutinesByDate[dateKey] || []), routineId])];
+    saveData();
+    renderAll();
+    showDayLog(dateKey);
+  });
+  if (!availableRoutines.length) routineSelect.disabled = true;
+  addRoutineControls.append(routineSelect, addRoutineButton);
+  scheduledDay.appendChild(addRoutineControls);
   workoutSection.appendChild(scheduledDay);
 
   const progressReports = getAvailableProgressReportsForDate(dateKey);

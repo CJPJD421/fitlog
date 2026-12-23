@@ -128,8 +128,7 @@
             <span id="home-cycle-text" class="gta-window-sub">Day 1 of 5 • Workout Day</span>
             <div class="gta-cycle-assignment">
               <span id="home-cycle-assignment-label">No routine assigned</span>
-              <span id="home-cycle-routine-badge" class="hidden"></span>
-              <button type="button" id="home-cycle-start-routine" class="btn btn-xs btn-outline hidden">Start Workout</button>
+              <div id="home-cycle-routines" class="home-cycle-routines"></div>
             </div>
             <div class="progress-bar-bg small" style="margin-top: 6px;">
               <div id="home-cycle-bar" class="progress-bar-fill cal-fill" style="width: 20%;"></div>
@@ -405,7 +404,7 @@
           </div>
           <div id="cycle-editor-panel" class="cycle-editor-panel hidden" aria-live="polite">
             <strong>Build your repeating cycle</strong>
-            <p class="section-desc">Tap dates to cycle through Workout, Rest, and Clear. Dates between the first and last selection repeat as one pattern.</p>
+            <p class="section-desc">Tap dates to cycle through Workout, Rest, and Clear. Dates between the first and last selection repeat as one pattern. Add multiple saved routines to each workout day.</p>
             <div class="cycle-name-control">
               <label for="cycle-name-input">Cycle name</label>
               <input id="cycle-name-input" type="text" maxlength="40" value="Workout Cycle">

@@ -1599,7 +1599,7 @@ body {
 
 .cycle-routine-assignment {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(130px, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
   gap: 8px;
   padding: 7px 8px;
@@ -1620,6 +1620,41 @@ body {
 .cycle-routine-assignment select {
   min-width: 0;
   width: 100%;
+}
+
+.cycle-routine-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cycle-routine-pills,
+.calendar-scheduled-routines {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.cycle-routine-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.cycle-routine-remove,
+.calendar-extra-routine-remove {
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.cycle-routine-remove {
+  color: var(--text-muted);
 }
 
 .cycle-editor-actions {
@@ -1700,6 +1735,38 @@ body {
   margin-top: 5px;
   color: var(--text-muted);
   font-size: 0.75rem;
+}
+
+.home-cycle-routines {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.home-cycle-routine-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.calendar-routine-source {
+  opacity: 0.75;
+  font-size: 0.62rem;
+}
+
+.calendar-add-routine-controls {
+  display: flex;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.calendar-add-routine-controls select {
+  min-width: 0;
+  flex: 1;
+}
+
+.calendar-extra-routine-remove {
+  padding: 0 0 0 2px;
 }
 
 .calendar-routine-assignment {
