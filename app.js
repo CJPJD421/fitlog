@@ -1185,6 +1185,7 @@ function saveTodaysWeight(weight, unit, persist = true) {
   appData.caloriePlan.weightEntries[today] = { weight: numericWeight, unit, weightLbs };
   if (appData.caloriePlan.bmr) appData.caloriePlan.bmr.weightLbs = weightLbs;
   appData.targets.calories = getDailyCalorieTarget(currentDateStr);
+  if (appData.caloriePlan.active) syncMacroTargetsToCalories(appData.targets.calories, weightLbs);
   if (persist) saveData();
   return true;
 }
@@ -1268,6 +1269,30 @@ function getCalorieTargetBreakdown(dateStr = currentDateStr) {
 function getDailyCalorieTarget(dateStr = currentDateStr) {
   const breakdown = getCalorieTargetBreakdown(dateStr);
   return breakdown ? breakdown.calories : Number(appData.targets.calories) || 2000;
+}
+
+function calculateMacrosFromCalories(targetCalories, weightLbs) {
+  const calories = Number(targetCalories);
+  const planWeight = Number(weightLbs);
+  const currentWeight = Number.isFinite(planWeight) && planWeight > 0
+    ? planWeight
+    : Number(getCurrentGoalWeightLbs()) ||
+      Number(appData.caloriePlan.bmr && appData.caloriePlan.bmr.weightLbs) ||
+      Number(appData.caloriePlan.currentWeightLbs) ||
+      0;
+  const existingProtein = Number(appData.targets && appData.targets.protein);
+  const proteinBasis = currentWeight > 0
+    ? Math.round(currentWeight)
+    : Number.isFinite(existingProtein) && existingProtein >= 0 ? existingProtein : 150;
+  const maxProteinByCal = Math.round((calories * 0.35) / 4);
+  const protein = Math.min(proteinBasis, maxProteinByCal);
+  const fat = Math.round((calories * 0.25) / 9);
+  const carbs = Math.max(20, Math.round((calories - protein * 4 - fat * 9) / 4));
+  return { protein, carbs, fat };
+}
+
+function syncMacroTargetsToCalories(targetCalories, weightLbs) {
+  Object.assign(appData.targets, calculateMacrosFromCalories(targetCalories, weightLbs));
 }
 
 function updateCycleCaloriePreview() {
@@ -1754,6 +1779,7 @@ function renderDashboard() {
   const logs = appData.logs[currentDateStr] || [];
   const targets = appData.targets;
   const calorieTarget = getDailyCalorieTarget(currentDateStr);
+  if (appData.caloriePlan.active) syncMacroTargetsToCalories(calorieTarget);
 
   let totalCal = 0;
   let totalProtein = 0;
@@ -2292,43 +2318,56 @@ function setupFormsAndCalculators() {
     };
     plan.active = true;
     const targetCal = getDailyCalorieTarget(currentDateStr);
-
-    // Recommended Macro Split:
-    let targetProtein = Math.round(currentWeightLbs);
-    const maxProteinByCal = Math.round((targetCal * 0.35) / 4);
-    if (targetProtein > maxProteinByCal) targetProtein = maxProteinByCal;
-
-    // Fat: 25% of calories
-    const targetFat = Math.round((targetCal * 0.25) / 9);
-
-    // Carbs: Remaining calories
-    const remainingCal = targetCal - (targetProtein * 4) - (targetFat * 9);
-    const targetCarbs = Math.max(20, Math.round(remainingCal / 4));
+    const macros = calculateMacrosFromCalories(targetCal, currentWeightLbs);
 
     // Save calculated targets
     appData.targets = {
       calories: targetCal,
-      protein: targetProtein,
-      carbs: targetCarbs,
-      fat: targetFat
+      ...macros
     };
 
     saveData();
     renderAll();
-    showToast(`Goals applied: ${targetCal} kcal, ${targetProtein}g P, ${targetCarbs}g C, ${targetFat}g F`);
+    showToast(`Goals applied: ${targetCal} kcal, ${macros.protein}g P, ${macros.carbs}g C, ${macros.fat}g F`);
   });
 
   // Manual Overrides Form
   const targetsForm = document.getElementById('targets-form');
+  let manualCaloriesChanged = false;
+  let manualMacroInputsEdited = false;
+  const manualCaloriesInput = document.getElementById('target-calories');
+  const manualMacroInputs = ['target-protein', 'target-carbs', 'target-fat']
+    .map(id => document.getElementById(id));
+  manualCaloriesInput.addEventListener('input', () => {
+    manualCaloriesChanged = true;
+    if (manualMacroInputsEdited) return;
+    const calories = Number(manualCaloriesInput.value);
+    if (!Number.isFinite(calories) || calories <= 0) return;
+    const macros = calculateMacrosFromCalories(calories);
+    document.getElementById('target-protein').value = macros.protein;
+    document.getElementById('target-carbs').value = macros.carbs;
+    document.getElementById('target-fat').value = macros.fat;
+  });
+  manualMacroInputs.forEach(input => {
+    input.addEventListener('input', () => {
+      manualMacroInputsEdited = true;
+    });
+  });
   targetsForm.addEventListener('submit', (e) => {
     e.preventDefault();
     appData.caloriePlan.active = false;
-    appData.targets.calories = Number(document.getElementById('target-calories').value) || 2000;
-    appData.targets.protein = Number(document.getElementById('target-protein').value) || 150;
-    appData.targets.carbs = Number(document.getElementById('target-carbs').value) || 200;
-    appData.targets.fat = Number(document.getElementById('target-fat').value) || 65;
+    appData.targets.calories = Number(manualCaloriesInput.value) || 2000;
+    if (manualCaloriesChanged && !manualMacroInputsEdited) {
+      syncMacroTargetsToCalories(appData.targets.calories);
+    } else {
+      appData.targets.protein = Number(document.getElementById('target-protein').value);
+      appData.targets.carbs = Number(document.getElementById('target-carbs').value);
+      appData.targets.fat = Number(document.getElementById('target-fat').value);
+    }
 
     saveData();
+    manualCaloriesChanged = false;
+    manualMacroInputsEdited = false;
     renderAll();
     showToast('Custom macro goals saved');
   });
@@ -2419,6 +2458,7 @@ function setupCaloriePlanControls() {
     plan.manualGoalOffset = Number(document.getElementById('manual-goal-offset').value) || 0;
     if (plan.bmr) plan.bmr.weightLbs = plan.currentWeightLbs;
     appData.targets.calories = getDailyCalorieTarget(currentDateStr);
+    if (plan.active) syncMacroTargetsToCalories(appData.targets.calories, plan.currentWeightLbs);
     saveData();
     renderAll();
     showToast('Goal Plan saved');
@@ -2433,6 +2473,7 @@ function setupCaloriePlanControls() {
     appData.caloriePlan.calorieAdjustmentOffset += pendingCalorieAdjustment;
     appData.caloriePlan.lastAdjustmentDate = getTodayDateStr();
     appData.targets.calories = getDailyCalorieTarget(currentDateStr);
+    if (appData.caloriePlan.active) syncMacroTargetsToCalories(appData.targets.calories);
     lastWeeklyCheckInMessage = `Applied ${pendingCalorieAdjustment > 0 ? '+' : ''}${pendingCalorieAdjustment} kcal/day. Run another check-in after adding more weigh-ins to reassess.`;
     pendingCalorieAdjustment = null;
     saveData();
@@ -2478,6 +2519,7 @@ function runWeeklyCheckIn() {
   }
 
   appData.targets.calories = getDailyCalorieTarget(currentDateStr);
+  if (appData.caloriePlan.active) syncMacroTargetsToCalories(appData.targets.calories);
   saveData();
   renderAll();
   showToast('Weigh-in saved');
