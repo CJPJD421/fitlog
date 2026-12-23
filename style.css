@@ -1264,6 +1264,7 @@ body {
   height: 100vh;
   height: 100dvh;
   max-height: 100dvh;
+  padding: var(--safe-top) 0 var(--safe-bottom);
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   background: rgba(0, 0, 0, 0.75);
@@ -1297,8 +1298,9 @@ body {
   border-bottom-right-radius: 0;
   border-top-left-radius: 24px;
   border-top-right-radius: 24px;
-  max-height: 100dvh;
+  max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom));
   overflow-y: auto;
+  scroll-padding-block: 16px;
   -webkit-overflow-scrolling: touch;
   animation: slideUp 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -1364,6 +1366,129 @@ body {
   border: 1px solid rgba(248, 113, 113, 0.32);
   border-radius: 9px;
   background: rgba(248, 113, 113, 0.08);
+}
+
+.exercise-trend-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--card-border);
+  border-radius: 12px;
+  background: #09090b;
+}
+
+.exercise-trend-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.exercise-trend-heading h3 {
+  font-size: 0.9rem;
+}
+
+.exercise-trend-unit {
+  color: var(--text-muted);
+  font-size: 0.68rem;
+}
+
+.exercise-trend-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.exercise-trend-metric {
+  padding: 4px 7px;
+  border: 1px solid var(--card-border);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.67rem;
+  cursor: pointer;
+}
+
+.exercise-trend-metric.selected {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: var(--primary-light);
+  color: var(--primary);
+}
+
+.exercise-trend-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.exercise-trend-grid {
+  stroke: #27272a;
+  stroke-width: 1;
+}
+
+.exercise-trend-axis-label,
+.exercise-trend-date {
+  fill: var(--text-muted);
+  font-size: 10px;
+}
+
+.exercise-trend-line {
+  fill: none;
+  stroke: var(--primary);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.exercise-trend-point {
+  fill: #09090b;
+  stroke: var(--primary);
+  stroke-width: 3;
+  cursor: pointer;
+}
+
+.exercise-trend-point:hover,
+.exercise-trend-point:focus {
+  fill: var(--primary);
+  outline: none;
+}
+
+.exercise-trend-point.is-pb {
+  fill: #fbbf24;
+  stroke: #fef3c7;
+  stroke-width: 2;
+}
+
+.exercise-trend-range {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 0.68rem;
+}
+
+.exercise-trend-tooltip,
+.exercise-trend-empty {
+  min-height: 1.2em;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+}
+
+.progress-report-exercise-link {
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.progress-report-exercise-link:hover,
+.progress-report-exercise-link:focus-visible {
+  border-color: var(--primary);
+  background: rgba(16, 185, 129, 0.06);
+  outline: none;
 }
 
 .modal-actions {
@@ -2125,6 +2250,7 @@ body {
   max-height: 100dvh;
   min-height: 0;
   overflow-y: auto;
+  padding-bottom: calc(16px + var(--safe-bottom));
   -webkit-overflow-scrolling: touch;
 }
 

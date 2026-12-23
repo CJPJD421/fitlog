@@ -456,18 +456,18 @@
             <div class="form-row split-2">
               <div class="form-group">
                 <label for="calc-weight">Weight (lbs)</label>
-                <input type="number" id="calc-weight" min="50" max="700" placeholder="170" required>
+                <input type="number" id="calc-weight" min="50" max="700" step="0.1" inputmode="decimal" placeholder="170" required>
               </div>
               <div class="form-group">
                 <label for="calc-height">Height (inches)</label>
-                <input type="number" id="calc-height" min="36" max="96" placeholder="70" required>
+                <input type="number" id="calc-height" min="36" max="96" step="0.1" inputmode="decimal" placeholder="70" required>
               </div>
             </div>
 
             <div class="form-row split-2">
               <div class="form-group">
                 <label for="calc-age">Age</label>
-                <input type="number" id="calc-age" min="12" max="120" placeholder="28" required>
+                <input type="number" id="calc-age" min="12" max="120" step="1" inputmode="numeric" placeholder="28" required>
               </div>
               <div class="form-group">
                 <label for="calc-sex">Biological Sex</label>
@@ -518,12 +518,12 @@
             <div class="form-row split-2">
               <div class="form-group">
                 <label for="goal-current-weight">Current Weight</label>
-                <input type="number" id="goal-current-weight" min="1" step="0.1" placeholder="Current weight" required>
+                <input type="number" id="goal-current-weight" min="1" step="0.1" inputmode="decimal" placeholder="Current weight" required>
                 <span id="goal-current-weight-note" class="section-desc hidden">Synced from your latest weigh-in. Log a new check-in to update it.</span>
               </div>
               <div class="form-group">
                 <label for="goal-target-weight">Goal Weight</label>
-                <input type="number" id="goal-target-weight" min="1" step="0.1" placeholder="Goal weight" required>
+                <input type="number" id="goal-target-weight" min="1" step="0.1" inputmode="decimal" placeholder="Goal weight" required>
               </div>
             </div>
             <div class="form-row split-2">
@@ -536,7 +536,7 @@
               </div>
               <div class="form-group">
                 <label for="goal-timeframe-weeks">Timeframe (weeks)</label>
-                <input type="number" id="goal-timeframe-weeks" min="1" max="520" step="1" placeholder="12" required>
+                <input type="number" id="goal-timeframe-weeks" min="1" max="520" step="1" inputmode="numeric" placeholder="12" required>
               </div>
             </div>
             <div class="goal-plan-output">
@@ -550,7 +550,7 @@
             </label>
             <div id="manual-goal-offset-group" class="form-group hidden">
               <label for="manual-goal-offset">Manual Goal Offset (kcal/day)</label>
-              <input type="number" id="manual-goal-offset" min="-5000" max="5000" step="25" value="0">
+              <input type="number" id="manual-goal-offset" min="-5000" max="5000" step="25" inputmode="decimal" value="0">
             </div>
             <button type="submit" class="btn btn-secondary btn-full">Save Goal Plan</button>
           </form>
@@ -562,7 +562,7 @@
           <form id="weekly-checkin-form" class="form-grid">
             <div class="form-group">
               <label for="checkin-weight">Current Weight (<span id="checkin-weight-unit-label">lbs</span>)</label>
-              <input type="number" id="checkin-weight" min="1" step="0.1" placeholder="Today's weight" required>
+              <input type="number" id="checkin-weight" min="1" step="0.1" inputmode="decimal" placeholder="Today's weight" required>
             </div>
             <button type="submit" class="btn btn-secondary btn-full">Run Check-In</button>
           </form>
@@ -580,20 +580,20 @@
           <form id="targets-form" class="form-grid">
             <div class="form-group">
               <label for="target-calories">Daily Calories (kcal)</label>
-              <input type="number" id="target-calories" min="500" max="10000" required>
+              <input type="number" id="target-calories" min="500" max="10000" inputmode="numeric" required>
             </div>
             <div class="form-row split-3">
               <div class="form-group">
                 <label for="target-protein">Protein (g)</label>
-                <input type="number" id="target-protein" min="0" max="1000" required>
+                <input type="number" id="target-protein" min="0" max="1000" inputmode="decimal" required>
               </div>
               <div class="form-group">
                 <label for="target-carbs">Carbs (g)</label>
-                <input type="number" id="target-carbs" min="0" max="1000" required>
+                <input type="number" id="target-carbs" min="0" max="1000" inputmode="decimal" required>
               </div>
               <div class="form-group">
                 <label for="target-fat">Fat (g)</label>
-                <input type="number" id="target-fat" min="0" max="1000" required>
+                <input type="number" id="target-fat" min="0" max="1000" inputmode="decimal" required>
               </div>
             </div>
             <button type="submit" class="btn btn-secondary btn-full">Save Custom Goals</button>
@@ -606,11 +606,11 @@
             <div class="form-row split-2">
               <div class="form-group">
                 <label for="push-pull-goal-pushUps">Push-ups daily goal</label>
-                <input type="number" id="push-pull-goal-pushUps" min="1" step="1" required>
+                <input type="number" id="push-pull-goal-pushUps" min="1" step="1" inputmode="numeric" required>
               </div>
               <div class="form-group">
                 <label for="push-pull-goal-pullUps">Pull-ups daily goal</label>
-                <input type="number" id="push-pull-goal-pullUps" min="1" step="1" required>
+                <input type="number" id="push-pull-goal-pullUps" min="1" step="1" inputmode="numeric" required>
               </div>
             </div>
             <label class="push-pull-auto-toggle">
@@ -768,7 +768,7 @@
             <div class="form-row split-2" style="margin-top: 10px;">
               <div class="form-group">
                 <label for="preview-item-quantity">Quantity</label>
-                <input type="text" id="preview-item-quantity" inputmode="decimal" value="100">
+                <input type="text" id="preview-item-quantity" value="100">
               </div>
               <div class="form-group">
                 <label for="preview-item-unit">Unit</label>
@@ -781,11 +781,11 @@
             <div class="form-row split-3">
               <div class="form-group">
                 <label for="preview-item-serving-grams">1 piece/serving weight (g)</label>
-                <input type="number" id="preview-item-serving-grams" min="0" step="0.1" placeholder="Optional">
+                <input type="number" id="preview-item-serving-grams" min="0" step="0.1" inputmode="decimal" placeholder="Optional">
               </div>
               <div class="form-group">
                 <label for="preview-item-density">Density (g/mL)</label>
-                <input type="number" id="preview-item-density" min="0" step="0.01" placeholder="Optional">
+                <input type="number" id="preview-item-density" min="0" step="0.01" inputmode="decimal" placeholder="Optional">
               </div>
               <div class="form-group">
                 <label>Calculated Calories</label>
@@ -820,7 +820,7 @@
           </div>
 
           <form id="manual-barcode-form" class="search-form-row">
-            <input type="number" id="manual-barcode-input" placeholder="e.g. 064200115873" autocomplete="off">
+            <input type="number" id="manual-barcode-input" inputmode="numeric" placeholder="e.g. 064200115873" autocomplete="off">
             <button type="submit" class="btn btn-primary btn-sm">Lookup</button>
           </form>
 
@@ -832,7 +832,7 @@
             <div class="form-row split-2" style="margin-top: 10px;">
               <div class="form-group">
                 <label for="barcode-preview-quantity">Quantity</label>
-                <input type="text" id="barcode-preview-quantity" inputmode="decimal" value="100">
+                <input type="text" id="barcode-preview-quantity" value="100">
               </div>
               <div class="form-group">
                 <label for="barcode-preview-unit">Unit</label>
@@ -845,11 +845,11 @@
             <div class="form-row split-3">
               <div class="form-group">
                 <label for="barcode-preview-serving-grams">1 piece/serving weight (g)</label>
-                <input type="number" id="barcode-preview-serving-grams" min="0" step="0.1" placeholder="Optional">
+                <input type="number" id="barcode-preview-serving-grams" min="0" step="0.1" inputmode="decimal" placeholder="Optional">
               </div>
               <div class="form-group">
                 <label for="barcode-preview-density">Density (g/mL)</label>
-                <input type="number" id="barcode-preview-density" min="0" step="0.01" placeholder="Optional">
+                <input type="number" id="barcode-preview-density" min="0" step="0.01" inputmode="decimal" placeholder="Optional">
               </div>
               <div class="form-group">
                 <label>Calculated Calories</label>
@@ -877,18 +877,18 @@
             <div class="form-row split-2">
               <div class="form-group">
                 <label for="food-calories">Calories (kcal)</label>
-                <input type="number" id="food-calories" min="0" placeholder="180" required>
+                <input type="number" id="food-calories" min="0" inputmode="numeric" placeholder="180" required>
               </div>
               <div class="form-group">
                 <label for="food-grams">Weight for this entry (g, optional)</label>
-                <input type="number" id="food-grams" min="0" placeholder="200">
+                <input type="number" id="food-grams" min="0" step="0.1" inputmode="decimal" placeholder="200">
               </div>
             </div>
 
             <div class="form-row split-2">
               <div class="form-group">
                 <label for="food-quantity">Quantity</label>
-                <input type="text" id="food-quantity" inputmode="decimal" value="1">
+                <input type="text" id="food-quantity" value="1">
               </div>
               <div class="form-group">
                 <label for="food-unit">Unit</label>
@@ -901,11 +901,11 @@
             <div class="form-row split-2">
               <div class="form-group">
                 <label for="food-serving-grams">1 piece/serving weight (g, optional)</label>
-                <input type="number" id="food-serving-grams" min="0" step="0.1" placeholder="Used for unit estimates">
+                <input type="number" id="food-serving-grams" min="0" step="0.1" inputmode="decimal" placeholder="Used for unit estimates">
               </div>
               <div class="form-group">
                 <label for="food-density">Density (g/mL, optional)</label>
-                <input type="number" id="food-density" min="0" step="0.01" placeholder="Volume conversion override">
+                <input type="number" id="food-density" min="0" step="0.01" inputmode="decimal" placeholder="Volume conversion override">
               </div>
             </div>
             <div class="form-group">
@@ -915,15 +915,15 @@
             <div class="form-row split-3">
               <div class="form-group">
                 <label for="food-protein">Protein (g)</label>
-                <input type="number" id="food-protein" step="0.1" min="0" placeholder="15" required>
+                <input type="number" id="food-protein" step="0.1" min="0" inputmode="decimal" placeholder="15" required>
               </div>
               <div class="form-group">
                 <label for="food-carbs">Carbs (g)</label>
-                <input type="number" id="food-carbs" step="0.1" min="0" placeholder="20" required>
+                <input type="number" id="food-carbs" step="0.1" min="0" inputmode="decimal" placeholder="20" required>
               </div>
               <div class="form-group">
                 <label for="food-fat">Fat (g)</label>
-                <input type="number" id="food-fat" step="0.1" min="0" placeholder="3" required>
+                <input type="number" id="food-fat" step="0.1" min="0" inputmode="decimal" placeholder="3" required>
               </div>
             </div>
 
@@ -972,12 +972,12 @@
 
           <div class="form-group">
             <label for="meal-builder-servings">Servings per Batch</label>
-            <input type="number" id="meal-builder-servings" min="1" step="0.5" value="1" required>
+            <input type="number" id="meal-builder-servings" min="1" step="0.5" inputmode="decimal" value="1" required>
           </div>
 
           <div class="form-group">
             <label for="meal-builder-serving-grams">Weight per serving (g, optional)</label>
-            <input type="number" id="meal-builder-serving-grams" min="0" step="0.1" placeholder="Uses ingredient weights when available">
+            <input type="number" id="meal-builder-serving-grams" min="0" step="0.1" inputmode="decimal" placeholder="Uses ingredient weights when available">
           </div>
 
           <div class="builder-ingredients-section">
@@ -1022,7 +1022,7 @@
           <div class="form-row split-2">
             <div class="form-group">
               <label for="custom-meal-log-quantity">Quantity</label>
-              <input type="text" id="custom-meal-log-quantity" inputmode="decimal" value="1" required>
+              <input type="text" id="custom-meal-log-quantity" value="1" required>
             </div>
             <div class="form-group">
               <label for="custom-meal-log-unit">Unit</label>
@@ -1034,12 +1034,12 @@
           </div>
           <div class="form-group">
             <label for="custom-meal-log-serving-grams">1 serving weight (g, optional)</label>
-            <input type="number" id="custom-meal-log-serving-grams" min="0" step="0.1">
+            <input type="number" id="custom-meal-log-serving-grams" min="0" step="0.1" inputmode="decimal">
             <p class="section-desc">For g and volume units, this scales the meal's per-serving macros by weight. Unit/serving counts use the saved serving macros directly.</p>
           </div>
           <div class="form-group">
             <label for="custom-meal-log-density">Density (g/mL, optional)</label>
-            <input type="number" id="custom-meal-log-density" min="0" step="0.01" placeholder="Volume conversion override">
+            <input type="number" id="custom-meal-log-density" min="0" step="0.01" inputmode="decimal" placeholder="Volume conversion override">
           </div>
           <div class="modal-actions">
             <button type="button" id="cancel-custom-meal-log-btn" class="btn btn-outline btn-full">Cancel</button>
@@ -1087,18 +1087,18 @@
           <div class="form-row split-2">
             <div class="form-group">
               <label for="repeat-calories">Calories (kcal)</label>
-              <input type="number" id="repeat-calories" min="0" placeholder="140" required>
+              <input type="number" id="repeat-calories" min="0" inputmode="numeric" placeholder="140" required>
             </div>
             <div class="form-group">
               <label for="repeat-grams">Weight for this entry (g, optional)</label>
-              <input type="number" id="repeat-grams" min="0" placeholder="30">
+              <input type="number" id="repeat-grams" min="0" step="0.1" inputmode="decimal" placeholder="30">
             </div>
           </div>
 
           <div class="form-row split-2">
             <div class="form-group">
               <label for="repeat-quantity">Quantity</label>
-              <input type="text" id="repeat-quantity" inputmode="decimal" value="1">
+              <input type="text" id="repeat-quantity" value="1">
             </div>
             <div class="form-group">
               <label for="repeat-unit">Unit</label>
@@ -1111,11 +1111,11 @@
           <div class="form-row split-2">
             <div class="form-group">
               <label for="repeat-serving-grams">1 piece/serving weight (g, optional)</label>
-              <input type="number" id="repeat-serving-grams" min="0" step="0.1" placeholder="Used for unit estimates">
+              <input type="number" id="repeat-serving-grams" min="0" step="0.1" inputmode="decimal" placeholder="Used for unit estimates">
             </div>
             <div class="form-group">
               <label for="repeat-density">Density (g/mL, optional)</label>
-              <input type="number" id="repeat-density" min="0" step="0.01" placeholder="Volume conversion override">
+              <input type="number" id="repeat-density" min="0" step="0.01" inputmode="decimal" placeholder="Volume conversion override">
             </div>
           </div>
           <p class="section-desc">Macros are saved as the totals for this repeat amount; quantity and unit are carried into each day's log.</p>
@@ -1123,15 +1123,15 @@
           <div class="form-row split-3">
             <div class="form-group">
               <label for="repeat-protein">Protein (g)</label>
-              <input type="number" id="repeat-protein" step="0.1" min="0" placeholder="25" required>
+              <input type="number" id="repeat-protein" step="0.1" min="0" inputmode="decimal" placeholder="25" required>
             </div>
             <div class="form-group">
               <label for="repeat-carbs">Carbs (g)</label>
-              <input type="number" id="repeat-carbs" step="0.1" min="0" placeholder="3" required>
+              <input type="number" id="repeat-carbs" step="0.1" min="0" inputmode="decimal" placeholder="3" required>
             </div>
             <div class="form-group">
               <label for="repeat-fat">Fat (g)</label>
-              <input type="number" id="repeat-fat" step="0.1" min="0" placeholder="2" required>
+              <input type="number" id="repeat-fat" step="0.1" min="0" inputmode="decimal" placeholder="2" required>
             </div>
           </div>
 
@@ -1266,7 +1266,7 @@
     </div>
 
     <!-- MODAL: Exercise Detail / Animation Preview -->
-    <div id="exercise-detail-modal" class="modal-overlay hidden" style="z-index: 140;">
+    <div id="exercise-detail-modal" class="modal-overlay hidden" style="z-index: 170;">
       <div class="modal-card card">
         <div class="modal-header">
           <div class="exercise-detail-heading">

@@ -160,6 +160,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   initDate();
   setupTabNavigation();
   setupDateControls();
+  setupMobileKeyboardScrolling();
   setupFormsAndCalculators();
   setupProfilePictureControls();
   setupRepeatsAndMyMealsSections();
@@ -181,6 +182,20 @@ document.addEventListener('DOMContentLoaded', async () => {
   checkAndInitializeDateRepeats(currentDateStr);
   renderAll();
 });
+
+function setupMobileKeyboardScrolling() {
+  document.addEventListener('focusin', event => {
+    const target = event.target;
+    if (!target || !target.matches || !target.matches('input, textarea, select')) return;
+    const overlay = target.closest('.modal-overlay');
+    if (!overlay || overlay.classList.contains('hidden')) return;
+    setTimeout(() => {
+      if (target.isConnected && document.activeElement === target) {
+        target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    }, 250);
+  });
+}
 
 // Clean up animations / timers when app becomes hidden
 document.addEventListener('visibilitychange', () => {
@@ -4745,7 +4760,7 @@ function renderRoutineEditorExercisesList() {
       <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end;">
         <div style="display: flex; align-items: center; gap: 4px;">
           <label style="font-size: 0.75rem; color: var(--text-muted);">Sets:</label>
-          <input type="number" class="set-input sets-count-input" value="${item.targetSets || 3}" min="1" max="15" style="width: 44px; text-align: center;">
+          <input type="number" class="set-input sets-count-input" value="${item.targetSets || 3}" min="1" max="15" inputmode="numeric" style="width: 44px; text-align: center;">
         </div>
         <div style="display: flex; align-items: center; gap: 4px;">
           <label style="font-size: 0.75rem; color: var(--text-muted);">Rest:</label>
@@ -4918,13 +4933,267 @@ function renderExercisePickerList() {
   });
 }
 
+function getExerciseTrendMatches(exerciseId, exerciseName) {
+  const targetId = typeof exerciseId === 'string' ? exerciseId.trim() : '';
+  const targetName = normalizeExerciseNameForMatching(exerciseName);
+  return (appData.workoutHistory || [])
+    .filter(session => session && Number.isFinite(getUtcDayNumber(session.date)))
+    .flatMap(session => (session.exercises || [])
+      .filter(exercise => {
+        const loggedId = typeof exercise.exerciseId === 'string' ? exercise.exerciseId.trim() : '';
+        if (targetId && loggedId) return targetId === loggedId;
+        const loggedName = normalizeExerciseNameForMatching(exercise.name);
+        return Boolean(targetName && loggedName && targetName === loggedName);
+      })
+      .map(exercise => ({ session, exercise })))
+    .sort((a, b) => a.session.date.localeCompare(b.session.date) ||
+      (Number(a.session.timestamp) || 0) - (Number(b.session.timestamp) || 0));
+}
+
+function getExerciseTrendTrackingMode(matches, fallbackMode) {
+  for (let index = matches.length - 1; index >= 0; index--) {
+    const exercise = matches[index].exercise;
+    if (exercise.trackingMode === 'time_distance') return 'time_distance';
+    if (exercise.trackingMode === 'weight_reps') return 'weight_reps';
+    if ((exercise.sets || []).some(set => set && (set.distance !== undefined || set.timeSeconds !== undefined))) {
+      return 'time_distance';
+    }
+  }
+  return fallbackMode === 'time_distance' ? 'time_distance' : 'weight_reps';
+}
+
+function collectExerciseTrendPoints(matches, trackingMode, distanceUnit) {
+  const sessions = new Map();
+  matches.forEach(match => {
+    if (!sessions.has(match.session)) sessions.set(match.session, []);
+    sessions.get(match.session).push(match.exercise);
+  });
+
+  const points = [];
+  sessions.forEach((exercises, session) => {
+    if (trackingMode === 'time_distance') {
+      let distanceMeters = 0;
+      let timeSeconds = 0;
+      exercises.forEach(exercise => {
+        const unit = exercise.distanceUnit === 'm' ? 'm' : 'km';
+        (exercise.sets || []).forEach(set => {
+          if (!isReportSetCompleted(set)) return;
+          const distance = Math.max(0, Number(set.distance) || 0);
+          const duration = Math.max(0, Number(set.timeSeconds) || 0);
+          distanceMeters += distance * (unit === 'km' ? 1000 : 1);
+          timeSeconds += duration;
+        });
+      });
+      if (!distanceMeters && !timeSeconds) return;
+      points.push({
+        date: session.date,
+        timestamp: Number(session.timestamp) || 0,
+        distance: distanceUnit === 'km' ? distanceMeters / 1000 : distanceMeters,
+        timeSeconds
+      });
+      return;
+    }
+
+    const sets = exercises.flatMap(exercise => (exercise.sets || [])
+      .filter(isReportSetCompleted)
+      .map(set => ({
+        weightLbs: Math.max(0, Number(set.weight) || 0),
+        reps: Math.max(0, Number(set.reps) || 0)
+      }))
+      .filter(set => set.weightLbs > 0 && set.reps > 0)
+      .map(set => ({
+        ...set,
+        volumeLbs: set.weightLbs * set.reps,
+        estimated1RmLbs: set.weightLbs * (1 + set.reps / 30)
+      })));
+    if (!sets.length) return;
+
+    const bestFor = key => sets.reduce((best, set) => set[key] > best[key] ? set : best, sets[0]);
+    points.push({
+      date: session.date,
+      timestamp: Number(session.timestamp) || 0,
+      bestSetByMetric: {
+        estimated1Rm: bestFor('estimated1RmLbs'),
+        topWeight: bestFor('weightLbs'),
+        bestSetVolume: bestFor('volumeLbs')
+      },
+      values: {
+        estimated1Rm: bestFor('estimated1RmLbs').estimated1RmLbs,
+        topWeight: bestFor('weightLbs').weightLbs,
+        bestSetVolume: bestFor('volumeLbs').volumeLbs
+      }
+    });
+  });
+  return points.sort((a, b) => a.date.localeCompare(b.date) || a.timestamp - b.timestamp);
+}
+
+function formatExerciseTrendValue(value, metric, distanceUnit) {
+  if (metric === 'distance') {
+    return `${formatReportNumber(value, distanceUnit === 'km' ? 2 : 0)} ${distanceUnit}`;
+  }
+  if (metric === 'duration') return formatSetTime(value);
+  const weightUnit = getWorkoutWeightUnit();
+  const unitLabel = weightUnit === 'kg' ? 'kg' : 'lb';
+  const converted = weightFromLbs(value, weightUnit);
+  return metric === 'bestSetVolume'
+    ? `${formatReportNumber(converted, 0)} ${unitLabel}·reps`
+    : `${formatReportNumber(converted, 1)} ${unitLabel}`;
+}
+
+function formatExerciseTrendTooltip(point, trackingMode, metric, distanceUnit) {
+  const date = formatReportShortDate(point.date);
+  if (trackingMode === 'time_distance') {
+    const parts = [date];
+    if (point.distance > 0) parts.push(`${formatExerciseTrendValue(point.distance, 'distance', distanceUnit)}`);
+    if (point.timeSeconds > 0) parts.push(formatSetTime(point.timeSeconds));
+    if (point.distance > 0 && point.timeSeconds > 0) {
+      const pace = formatTimeDistancePace(point.distance, point.timeSeconds, distanceUnit);
+      if (pace) parts.push(pace);
+    }
+    return parts.join(' • ');
+  }
+
+  const set = point.bestSetByMetric[metric] || point.bestSetByMetric.estimated1Rm;
+  const unit = getWorkoutWeightUnit();
+  const setWeight = formatWorkoutWeightValue(set.weightLbs, unit);
+  const unitLabel = unit === 'kg' ? 'kg' : 'lb';
+  const oneRm = formatExerciseTrendValue(point.values.estimated1Rm, 'estimated1Rm');
+  return `${date} • ${setWeight} ${unitLabel} × ${set.reps} • 1RM ${oneRm}`;
+}
+
+function renderExerciseTrendChart(container, exerciseId, exerciseName, fallbackMode, fallbackDistanceUnit, selectedMetric = '') {
+  const matches = getExerciseTrendMatches(exerciseId, exerciseName);
+  const trackingMode = getExerciseTrendTrackingMode(matches, fallbackMode);
+  const latestExercise = matches.length ? matches[matches.length - 1].exercise : null;
+  const distanceUnit = latestExercise && latestExercise.distanceUnit === 'm'
+    ? 'm'
+    : latestExercise && latestExercise.distanceUnit === 'km'
+      ? 'km'
+      : fallbackDistanceUnit === 'm' ? 'm' : 'km';
+  const metricOptions = trackingMode === 'time_distance'
+    ? [
+      { key: 'distance', label: 'Distance' },
+      { key: 'duration', label: 'Duration' }
+    ]
+    : [
+      { key: 'estimated1Rm', label: 'Est. 1RM' },
+      { key: 'topWeight', label: 'Top Weight' },
+      { key: 'bestSetVolume', label: 'Best Set Volume' }
+    ];
+  const metric = metricOptions.some(option => option.key === selectedMetric)
+    ? selectedMetric
+    : metricOptions.some(option => option.key === container.dataset.metric)
+      ? container.dataset.metric
+      : metricOptions[0].key;
+  container.dataset.metric = metric;
+
+  const allPoints = collectExerciseTrendPoints(matches, trackingMode, distanceUnit);
+  const points = trackingMode === 'time_distance'
+    ? allPoints.filter(point => metric === 'distance' ? point.distance > 0 : point.timeSeconds > 0)
+    : allPoints.filter(point => Number.isFinite(point.values[metric]));
+  const controls = metricOptions.map(option => `
+    <button type="button" class="exercise-trend-metric${option.key === metric ? ' selected' : ''}"
+      data-metric="${option.key}" aria-pressed="${option.key === metric}">${option.label}</button>
+  `).join('');
+  let chartMarkup = '<p class="exercise-trend-empty">Log at least 2 sessions to see your trend chart.</p>';
+
+  if (points.length >= 2) {
+    const values = points.map(point => trackingMode === 'time_distance'
+      ? metric === 'distance' ? point.distance : point.timeSeconds
+      : point.values[metric]);
+    const minValue = Math.min(...values);
+    const maxValue = Math.max(...values);
+    const range = maxValue - minValue || Math.max(1, Math.abs(maxValue) * 0.1);
+    const left = 60;
+    const right = 618;
+    const top = 24;
+    const bottom = 178;
+    const coordinates = points.map((point, index) => ({
+      point,
+      value: values[index],
+      x: points.length === 1 ? (left + right) / 2 : left + index / (points.length - 1) * (right - left),
+      y: maxValue === minValue
+        ? (top + bottom) / 2
+        : bottom - (values[index] - minValue) / range * (bottom - top)
+    }));
+    const maxIndex = values.indexOf(maxValue);
+    const line = coordinates.map((coordinate, index) =>
+      `${index === 0 ? 'M' : 'L'} ${coordinate.x.toFixed(1)} ${coordinate.y.toFixed(1)}`
+    ).join(' ');
+    const yTicks = [maxValue, (maxValue + minValue) / 2, minValue];
+    const grid = yTicks.map((value, index) => {
+      const y = top + index * (bottom - top) / 2;
+      return `<line x1="${left}" y1="${y}" x2="${right}" y2="${y}" class="exercise-trend-grid"/>
+        <text x="${left - 8}" y="${y + 4}" text-anchor="end" class="exercise-trend-axis-label">${escapeHtml(formatExerciseTrendValue(value, metric, distanceUnit))}</text>`;
+    }).join('');
+    const dots = coordinates.map((coordinate, index) => `
+      <circle class="exercise-trend-point${index === maxIndex ? ' is-pb' : ''}" cx="${coordinate.x.toFixed(1)}"
+        cy="${coordinate.y.toFixed(1)}" r="${index === maxIndex ? 6 : 4.5}" data-point-index="${index}"
+        tabindex="0" role="button" aria-label="${escapeHtml(formatExerciseTrendTooltip(coordinate.point, trackingMode, metric, distanceUnit))}"></circle>
+    `).join('');
+    const startDate = escapeHtml(formatReportShortDate(points[0].date, true));
+    const endDate = escapeHtml(formatReportShortDate(points[points.length - 1].date, true));
+    chartMarkup = `
+      <svg class="exercise-trend-svg" viewBox="0 0 640 218" role="img" aria-label="${escapeHtml(exerciseName)} ${escapeHtml(metricOptions.find(option => option.key === metric).label)} trend">
+        ${grid}
+        <path d="${line}" class="exercise-trend-line"/>
+        ${dots}
+        <text x="${left}" y="210" class="exercise-trend-date">${startDate}</text>
+        <text x="${right}" y="210" text-anchor="end" class="exercise-trend-date">${endDate}</text>
+      </svg>
+      <div class="exercise-trend-range">
+        <span>Min ${escapeHtml(formatExerciseTrendValue(minValue, metric, distanceUnit))}</span>
+        <span>Max ${escapeHtml(formatExerciseTrendValue(maxValue, metric, distanceUnit))}</span>
+      </div>
+      <p class="exercise-trend-tooltip" aria-live="polite">Tap or hover a point for details.</p>
+    `;
+  }
+
+  container.innerHTML = `
+    <div class="exercise-trend-heading">
+      <div>
+        <h3>Exercise Trend</h3>
+        <span class="exercise-trend-unit">${trackingMode === 'time_distance' ? distanceUnit : getWorkoutWeightUnit()}</span>
+      </div>
+      <div class="exercise-trend-controls" role="group" aria-label="Exercise trend metric">${controls}</div>
+    </div>
+    ${chartMarkup}
+  `;
+
+  container.querySelectorAll('.exercise-trend-metric').forEach(button => {
+    button.addEventListener('click', () => renderExerciseTrendChart(
+      container,
+      exerciseId,
+      exerciseName,
+      trackingMode,
+      distanceUnit,
+      button.dataset.metric
+    ));
+  });
+  container.querySelectorAll('.exercise-trend-point').forEach(pointElement => {
+    const showTooltip = () => {
+      const point = points[Number(pointElement.dataset.pointIndex)];
+      const tooltip = container.querySelector('.exercise-trend-tooltip');
+      if (point && tooltip) tooltip.textContent = formatExerciseTrendTooltip(point, trackingMode, metric, distanceUnit);
+    };
+    pointElement.addEventListener('mouseenter', showTooltip);
+    pointElement.addEventListener('focus', showTooltip);
+    pointElement.addEventListener('click', showTooltip);
+  });
+}
+
 // --- Exercise Detail Modal ---
 function openExerciseDetailModal(exerciseId, trackingMode = 'weight_reps', distanceUnit = 'km', navigation = {}) {
-  const ex = getExerciseById(exerciseId);
+  const foundExercise = getExerciseById(exerciseId);
+  const ex = navigation.exerciseName ? { ...foundExercise, name: navigation.exerciseName } : foundExercise;
   document.getElementById('exercise-detail-title').textContent = ex.name;
   const backButton = document.getElementById('exercise-detail-back-btn');
-  backButton.classList.toggle('hidden', !navigation.returnToPicker);
-  exerciseDetailBackAction = navigation.returnToPicker
+  const hasBackAction = navigation.returnToPicker || typeof navigation.backAction === 'function';
+  backButton.classList.toggle('hidden', !hasBackAction);
+  backButton.textContent = navigation.backLabel || '← Back';
+  exerciseDetailBackAction = typeof navigation.backAction === 'function'
+    ? navigation.backAction
+    : navigation.returnToPicker
     ? () => {
       document.getElementById('exercise-detail-modal').classList.add('hidden');
       document.getElementById('exercise-picker-modal').classList.remove('hidden');
@@ -4950,7 +5219,7 @@ function openExerciseDetailModal(exerciseId, trackingMode = 'weight_reps', dista
 
   const primaryImgUrl = primaryMuscleKey ? `./muscles/${primaryMuscleKey}.webp` : null;
 
-  bodyEl.innerHTML = `
+  const detailMarkup = `
     <!-- Muscle Diagrams Grid -->
     <div class="muscle-diagrams-container">
       <div class="muscle-diagram-card">
@@ -4976,6 +5245,8 @@ function openExerciseDetailModal(exerciseId, trackingMode = 'weight_reps', dista
 
     <a class="exercise-youtube-link exercise-detail-youtube" href="${escapeHtml(getExerciseYouTubeSearchUrl(ex.name))}" target="_blank" rel="noopener noreferrer">▶ Watch on YouTube</a>
 
+    <div id="exercise-trend-chart" class="exercise-trend-card"></div>
+
     <div class="card" style="background: #09090b; padding: 10px;">
       ${personalRecords}
     </div>
@@ -4989,6 +5260,17 @@ function openExerciseDetailModal(exerciseId, trackingMode = 'weight_reps', dista
       </div>
     ` : ''}
   `;
+  bodyEl.innerHTML = navigation.trendOnly
+    ? `<div id="exercise-trend-chart" class="exercise-trend-card"></div>`
+    : detailMarkup;
+
+  renderExerciseTrendChart(
+    document.getElementById('exercise-trend-chart'),
+    exerciseId,
+    ex.name,
+    trackingMode,
+    distanceUnit
+  );
 
   if (exerciseDetailAddAction) {
     const addButton = document.createElement('button');
@@ -5007,7 +5289,10 @@ function openExerciseDetailModal(exerciseId, trackingMode = 'weight_reps', dista
     bodyEl.appendChild(addButton);
   }
 
-  startExerciseAnimation(ex);
+  const animationContainer = document.getElementById('exercise-animation-container');
+  animationContainer.classList.toggle('hidden', Boolean(navigation.trendOnly));
+  if (navigation.trendOnly) stopExerciseAnimation();
+  else startExerciseAnimation(ex);
   document.getElementById('exercise-detail-modal').classList.remove('hidden');
 }
 
@@ -5424,10 +5709,10 @@ function renderActiveWorkout() {
                     : '<span class="previous-set-empty">—</span>'}
                 </td>
                 <td>
-                  <input type="number" class="form-group input set-input set-weight-input" data-ex="${exIdx}" data-set="${setIdx}" value="${escapeHtml(formatWorkoutWeightValue(set.weight, weightUnit))}" placeholder="${hasPreviousWeight ? escapeHtml(previousWeight) : '135'}">
+                  <input type="number" inputmode="decimal" class="form-group input set-input set-weight-input" data-ex="${exIdx}" data-set="${setIdx}" value="${escapeHtml(formatWorkoutWeightValue(set.weight, weightUnit))}" placeholder="${hasPreviousWeight ? escapeHtml(previousWeight) : '135'}">
                 </td>
                 <td>
-                  <input type="number" class="form-group input set-input set-reps-input" data-ex="${exIdx}" data-set="${setIdx}" value="${escapeHtml(String(set.reps ?? ''))}" placeholder="${hasPreviousReps ? escapeHtml(String(previousSet.reps)) : '10'}">
+                  <input type="number" inputmode="numeric" class="form-group input set-input set-reps-input" data-ex="${exIdx}" data-set="${setIdx}" value="${escapeHtml(String(set.reps ?? ''))}" placeholder="${hasPreviousReps ? escapeHtml(String(previousSet.reps)) : '10'}">
                 </td>
                 <td>
                   <button class="set-check-btn ${set.completed ? 'checked' : ''}" data-ex="${exIdx}" data-set="${setIdx}">
@@ -6109,6 +6394,7 @@ function collectStrengthReportExercises(sessions) {
       if (!exerciseMap.has(key)) {
         exerciseMap.set(key, {
           key,
+          exerciseId: typeof exercise.exerciseId === 'string' ? exercise.exerciseId : '',
           name: exercise.name || 'Exercise',
           sets: 0,
           reps: 0,
@@ -6157,6 +6443,7 @@ function collectCardioReportExercises(sessions) {
       if (!exerciseMap.has(key)) {
         exerciseMap.set(key, {
           key,
+          exerciseId: typeof exercise.exerciseId === 'string' ? exercise.exerciseId : '',
           name: exercise.name || 'Cardio',
           totalDistanceMeters: 0,
           totalDistanceByUnit: { km: 0, m: 0 },
@@ -6478,6 +6765,20 @@ function renderReportStat(label, value, detail = '') {
   `;
 }
 
+function getExerciseIdForTrend(exerciseId, exerciseName) {
+  const savedId = typeof exerciseId === 'string' ? exerciseId.trim() : '';
+  if (savedId) return savedId;
+  const normalizedName = normalizeExerciseNameForMatching(exerciseName);
+  const customMatch = (appData.customExercises || []).find(exercise =>
+    normalizeExerciseNameForMatching(exercise.name) === normalizedName
+  );
+  if (customMatch) return customMatch.id;
+  const libraryMatch = repdbExerciseLibrary.find(exercise =>
+    normalizeExerciseNameForMatching(exercise.name || exercise.name_en) === normalizedName
+  );
+  return libraryMatch ? libraryMatch.id || libraryMatch.slug : `trend:${normalizedName || 'exercise'}`;
+}
+
 function renderProgressReport(report) {
   const stats = calculateProgressReport(report);
   const title = report.type === 'weekly' ? 'Weekly Progress Report' : 'Monthly Progress Report';
@@ -6494,7 +6795,9 @@ function renderProgressReport(report) {
 
   const strengthPBList = stats.strengthPBs.length
     ? `<ul class="progress-report-list">${stats.strengthPBs.map(item => `
-        <li class="progress-report-list-item">
+        <li class="progress-report-list-item progress-report-exercise-link" role="button" tabindex="0"
+          data-exercise-id="${escapeHtml(item.exercise.exerciseId || '')}" data-exercise-name="${escapeHtml(item.name)}"
+          data-tracking-mode="weight_reps">
           <strong>${escapeHtml(item.name)}</strong> — ${escapeHtml(item.label)}
           <span class="progress-report-pb">New PB</span>
         </li>
@@ -6509,7 +6812,9 @@ function renderProgressReport(report) {
             ? `<span class="progress-report-pb">New PB: ${escapeHtml(exercise.newPBs.join(', '))}</span>`
           : '';
         return `
-          <li class="progress-report-list-item">
+          <li class="progress-report-list-item progress-report-exercise-link" role="button" tabindex="0"
+            data-exercise-id="${escapeHtml(exercise.exerciseId || '')}" data-exercise-name="${escapeHtml(exercise.name)}"
+            data-tracking-mode="weight_reps">
             <strong>${escapeHtml(exercise.name)}</strong> ${pb}
               <div class="progress-report-muted">${exercise.sets} sets • ${exercise.reps} reps • ${formatReportNumber(volume, 0)} ${unit}·reps • Max ${formatReportWeight(exercise.maxWeightLbs)} • Max reps ${exercise.maxReps} • Best set volume ${formatReportNumber(weightFromLbs(exercise.bestSetVolumeLbs, unit === 'kg' ? 'kg' : 'lbs'), 0)} ${unit}·reps</div>
           </li>
@@ -6523,7 +6828,9 @@ function renderProgressReport(report) {
           ? `<span class="progress-report-pb">New PB: ${escapeHtml(exercise.newPBs.join(', '))}</span>`
           : '';
         return `
-          <li class="progress-report-list-item">
+          <li class="progress-report-list-item progress-report-exercise-link" role="button" tabindex="0"
+            data-exercise-id="${escapeHtml(exercise.exerciseId || '')}" data-exercise-name="${escapeHtml(exercise.name)}"
+            data-tracking-mode="time_distance" data-distance-unit="${exercise.preferredUnit}">
             <strong>${escapeHtml(exercise.name)}</strong> ${pb}
             <div class="progress-report-muted">${formatReportCardioDistance(exercise.totalDistanceByUnit)} • ${formatReportDuration(exercise.totalTimeSeconds)}</div>
             <div class="progress-report-muted">Longest: ${formatReportNumber(exercise.longestDistanceMeters / (exercise.preferredUnit === 'km' ? 1000 : 1), 2)} ${exercise.preferredUnit} • Longest duration: ${formatReportDuration(exercise.longestDurationSeconds)} • Best pace: ${formatReportCardioPace(exercise.fastestPaceSecondsPerKm, exercise.preferredUnit)}</div>
@@ -6632,6 +6939,30 @@ function renderProgressReport(report) {
       ${stats.goalEta ? `<div class="progress-report-muted">Estimated goal date: ${escapeHtml(formatReportShortDate(stats.goalEta, true))}</div>` : ''}
     </section>
   `;
+  body.querySelectorAll('.progress-report-exercise-link').forEach(item => {
+    const openTrend = () => {
+      const exerciseName = item.dataset.exerciseName || 'Exercise';
+      const exerciseId = getExerciseIdForTrend(item.dataset.exerciseId, exerciseName);
+      openExerciseDetailModal(
+        exerciseId,
+        item.dataset.trackingMode,
+        item.dataset.distanceUnit || 'km',
+        {
+          exerciseName,
+          trendOnly: true,
+          backLabel: '← Back to Report',
+          backAction: () => document.getElementById('exercise-detail-modal').classList.add('hidden')
+        }
+      );
+    };
+    item.addEventListener('click', openTrend);
+    item.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        openTrend();
+      }
+    });
+  });
   document.getElementById('progress-report-modal').classList.remove('hidden');
 }
 
@@ -7026,7 +7357,7 @@ function showDayLog(dateKey) {
       form.innerHTML = `
         <label for="calendar-weight-input">Update today's weight (${unit})</label>
         <div class="calendar-weight-input-row">
-          <input type="number" id="calendar-weight-input" min="1" step="0.1" value="${loggedWeight !== null ? weightFromLbs(loggedWeight, unit).toFixed(1) : ''}" required>
+          <input type="number" id="calendar-weight-input" min="1" step="0.1" inputmode="decimal" value="${loggedWeight !== null ? weightFromLbs(loggedWeight, unit).toFixed(1) : ''}" required>
           <button type="submit" class="btn btn-secondary btn-sm">Save Weight</button>
         </div>
       `;
