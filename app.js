@@ -61,6 +61,7 @@ const defaultData = {
   routines: [],
   workoutHistory: [],
   exerciseStats: {},
+  exerciseNotes: {},
   logs: {},
   lastBackupAt: '',
   pushPull: {
@@ -76,6 +77,7 @@ let appData = {
   profile: normalizeProfileData(defaultData.profile),
   weightLogs: normalizeWeightLogs(defaultData.weightLogs),
   customExercises: normalizeCustomExercises(defaultData.customExercises),
+  exerciseNotes: normalizeExerciseNotes(defaultData.exerciseNotes),
   waterLogs: normalizeWaterLogs(defaultData.waterLogs),
   schedule: normalizeScheduleData(defaultData.schedule),
   caloriePlan: normalizeCaloriePlan(defaultData.caloriePlan),
@@ -324,6 +326,14 @@ function normalizeWaterLogs(data) {
   return waterLogs;
 }
 
+function normalizeExerciseNotes(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
+  return Object.keys(data).reduce((notes, key) => {
+    if (key.trim() && typeof data[key] === 'string') notes[key] = data[key];
+    return notes;
+  }, {});
+}
+
 function normalizeRoutineTrackingModes(routines) {
   (routines || []).forEach(routine => {
     (routine.exercises || []).forEach(exercise => {
@@ -469,6 +479,7 @@ function loadData() {
         routines: parsed.routines || [],
         workoutHistory: parsed.workoutHistory || [],
         exerciseStats: parsed.exerciseStats || {},
+        exerciseNotes: normalizeExerciseNotes(parsed.exerciseNotes),
         logs: parsed.logs || {},
         lastBackupAt: normalizeLastBackupAt(parsed.lastBackupAt),
         pushPull: normalizePushPullData(parsed.pushPull)
@@ -489,6 +500,8 @@ function loadData() {
       const routineTypesMigrated = normalizeRoutineTypes(appData.routines);
       const customExercisesNeedMigration =
         JSON.stringify(appData.customExercises) !== JSON.stringify(parsed.customExercises);
+      const exerciseNotesNeedMigration =
+        JSON.stringify(appData.exerciseNotes) !== JSON.stringify(parsed.exerciseNotes);
       const schedulePattern = getSchedulePattern();
       const scheduleNeedsMigration =
         typeof sourceSchedule.name !== 'string' ||
@@ -502,13 +515,15 @@ function loadData() {
         typeof parsed.extraRoutinesByDate !== 'object' ||
         Array.isArray(parsed.extraRoutinesByDate);
       const waterLogsNeedMigration = JSON.stringify(appData.waterLogs) !== JSON.stringify(parsed.waterLogs);
-      if (routineTypesMigrated || customExercisesNeedMigration || scheduleNeedsMigration || waterLogsNeedMigration) saveData();
+      if (routineTypesMigrated || customExercisesNeedMigration || exerciseNotesNeedMigration ||
+          scheduleNeedsMigration || waterLogsNeedMigration) saveData();
     } else {
       appData = {
         ...defaultData,
         profile: normalizeProfileData(defaultData.profile),
         weightLogs: normalizeWeightLogs(defaultData.weightLogs),
         customExercises: normalizeCustomExercises(defaultData.customExercises),
+        exerciseNotes: normalizeExerciseNotes(defaultData.exerciseNotes),
         waterLogs: normalizeWaterLogs(defaultData.waterLogs),
         schedule: normalizeScheduleData(defaultData.schedule),
         extraRoutinesByDate: normalizeExtraRoutinesByDate(defaultData.extraRoutinesByDate),
@@ -525,6 +540,7 @@ function loadData() {
       profile: normalizeProfileData(defaultData.profile),
       weightLogs: normalizeWeightLogs(defaultData.weightLogs),
       customExercises: normalizeCustomExercises(defaultData.customExercises),
+      exerciseNotes: normalizeExerciseNotes(defaultData.exerciseNotes),
       waterLogs: normalizeWaterLogs(defaultData.waterLogs),
       schedule: normalizeScheduleData(defaultData.schedule),
       extraRoutinesByDate: normalizeExtraRoutinesByDate(defaultData.extraRoutinesByDate),
@@ -922,6 +938,25 @@ function weightToLbs(weight, unit) {
 
 function weightFromLbs(weightLbs, unit) {
   return unit === 'kg' ? weightLbs * 0.45359237 : weightLbs;
+}
+
+function getWorkoutWeightUnit() {
+  return appData.caloriePlan && appData.caloriePlan.weightUnit === 'kg' ? 'kg' : 'lbs';
+}
+
+function formatWorkoutWeightValue(weightLbs, unit = getWorkoutWeightUnit()) {
+  if (weightLbs === '' || weightLbs === null || weightLbs === undefined) return '';
+  const value = Number(weightFromLbs(Number(weightLbs), unit));
+  return Number.isFinite(value) ? String(Number(value.toFixed(unit === 'kg' ? 1 : 2))) : '';
+}
+
+function getExerciseNoteKey(exercise) {
+  const exerciseId = exercise && typeof exercise.exerciseId === 'string'
+    ? exercise.exerciseId.trim()
+    : '';
+  if (exerciseId) return exerciseId;
+  const normalizedName = normalizeExerciseNameForMatching(exercise && exercise.name);
+  return normalizedName ? `name:${normalizedName}` : '';
 }
 
 function formatWeightDisplay(weightLbs, unit = appData.caloriePlan.weightUnit) {
@@ -2344,6 +2379,7 @@ function setupBackupHandlers() {
           routines: imported.routines || [],
           workoutHistory: imported.workoutHistory || [],
           exerciseStats: imported.exerciseStats || {},
+          exerciseNotes: normalizeExerciseNotes(imported.exerciseNotes),
           logs: imported.logs || {},
           lastBackupAt: normalizeLastBackupAt(imported.lastBackupAt) || new Date().toISOString(),
           pushPull: normalizePushPullData(imported.pushPull)
@@ -4690,6 +4726,75 @@ function formatDurationString(totalSec) {
   return `${pMins}:${pSecs}`;
 }
 
+function normalizeExerciseNameForMatching(name) {
+  return String(name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function getWorkoutHistoryTimestamp(session, index) {
+  const timestamp = Number(session && session.timestamp);
+  if (Number.isFinite(timestamp) && timestamp > 0) return timestamp;
+  const dateTimestamp = Date.parse(`${session && session.date || ''}T00:00:00`);
+  return Number.isFinite(dateTimestamp) ? dateTimestamp : index;
+}
+
+function getPreviousWorkoutExercise(exercise) {
+  const exerciseId = typeof exercise.exerciseId === 'string' ? exercise.exerciseId.trim() : '';
+  const exerciseName = normalizeExerciseNameForMatching(exercise.name);
+  const activeStartTime = activeWorkout ? activeWorkout.startTime : Date.now();
+  const sessions = (appData.workoutHistory || [])
+    .map((session, index) => ({
+      session,
+      index,
+      timestamp: getWorkoutHistoryTimestamp(session, index)
+    }))
+    .filter(entry =>
+      entry.session &&
+      Array.isArray(entry.session.exercises) &&
+      entry.timestamp <= activeStartTime
+    )
+    .sort((a, b) => b.timestamp - a.timestamp || b.index - a.index);
+
+  for (const entry of sessions) {
+    const previousExercise = entry.session.exercises.slice().reverse().find(item => {
+      if (!item || !Array.isArray(item.sets)) return false;
+      const previousId = typeof item.exerciseId === 'string' ? item.exerciseId.trim() : '';
+      if (exerciseId && previousId) return exerciseId === previousId;
+      const previousName = normalizeExerciseNameForMatching(item.name);
+      return Boolean(exerciseName && previousName && exerciseName === previousName);
+    });
+    if (previousExercise) return { exercise: previousExercise, session: entry.session };
+  }
+  return null;
+}
+
+function getPreviousWorkoutSet(previousWorkoutExercise, trackingMode, setIndex) {
+  if (!previousWorkoutExercise) return null;
+  const previousExercise = previousWorkoutExercise.exercise;
+  const previousMode = previousExercise.trackingMode === 'time_distance'
+    ? 'time_distance'
+    : 'weight_reps';
+  if (previousMode !== trackingMode) return null;
+  const numberedSet = previousExercise.sets.find(set => Number(set && set.setNum) === setIndex + 1);
+  if (numberedSet) return numberedSet;
+  const hasSetNumbers = previousExercise.sets.some(set =>
+    set && set.setNum !== undefined && set.setNum !== null && set.setNum !== '' &&
+    Number.isFinite(Number(set.setNum))
+  );
+  return hasSetNumbers ? null : previousExercise.sets[setIndex] || null;
+}
+
+function convertWorkoutDistance(distance, fromUnit, toUnit) {
+  const value = Number(distance);
+  if (!Number.isFinite(value)) return '';
+  const meters = value * (fromUnit === 'km' ? 1000 : 1);
+  return Number((meters / (toUnit === 'km' ? 1000 : 1)).toFixed(3));
+}
+
 function renderActiveWorkout() {
   const container = document.getElementById('active-workout-exercises-container');
   if (!container || !activeWorkout) return;
@@ -4707,15 +4812,25 @@ function renderActiveWorkout() {
     const stats = getExerciseStats(exItem.exerciseId);
     const trackingMode = exItem.trackingMode === 'time_distance' ? 'time_distance' : 'weight_reps';
     const distanceUnit = exItem.distanceUnit === 'm' ? 'm' : 'km';
+    const weightUnit = getWorkoutWeightUnit();
+    const previousWorkoutExercise = getPreviousWorkoutExercise(exItem);
+    const noteKey = getExerciseNoteKey(exItem);
+    const exerciseNote = noteKey && appData.exerciseNotes ? appData.exerciseNotes[noteKey] || '' : '';
+    const bestSetMatch = String(stats.bestSet).match(/^(-?[\d.]+)\s*lbs?\s*x\s*(.+)$/i);
+    const strengthStatsSummary = `Max: ${formatWorkoutWeightValue(stats.maxWeight, weightUnit)} ${weightUnit} | Best: ${
+      bestSetMatch
+        ? `${formatWorkoutWeightValue(bestSetMatch[1], weightUnit)} ${weightUnit} x ${bestSetMatch[2]}`
+        : stats.bestSet
+    }`;
     const statsSummary = trackingMode === 'time_distance'
       ? getTimeDistanceStatsSummary(stats, distanceUnit)
-      : `Max: ${stats.maxWeight} lbs | Best: ${stats.bestSet}`;
+      : strengthStatsSummary;
     const setTableHtml = trackingMode === 'time_distance' ? `
       <table class="set-table time-distance-set-table">
         <thead>
           <tr>
             <th>Set</th>
-            <th>Last</th>
+            <th>Previous</th>
             <th>Distance (${distanceUnit})</th>
             <th>Time</th>
             <th>Pace</th>
@@ -4728,20 +4843,36 @@ function renderActiveWorkout() {
             const timeValue = Number(set.timeSeconds) || 0;
             const minutes = hasTime ? Math.floor(timeValue / 60) : '';
             const seconds = hasTime ? timeValue % 60 : '';
-            const lastSummary = (stats.timeDistanceStats?.lastSetSummaries || [])[setIdx] || '-';
+            const previousSet = getPreviousWorkoutSet(previousWorkoutExercise, trackingMode, setIdx);
+            const previousDistanceUnit = previousWorkoutExercise &&
+              previousWorkoutExercise.exercise.distanceUnit === 'm' ? 'm' : 'km';
+            const hasPreviousDistance = previousSet &&
+              previousSet.distance !== '' && previousSet.distance !== undefined && previousSet.distance !== null;
+            const hasPreviousTime = previousSet &&
+              previousSet.timeSeconds !== '' && previousSet.timeSeconds !== undefined && previousSet.timeSeconds !== null;
+            const previousDistance = hasPreviousDistance
+              ? convertWorkoutDistance(previousSet.distance, previousDistanceUnit, distanceUnit)
+              : '';
+            const previousLabel = previousSet
+              ? `Prev: ${hasPreviousDistance ? `${previousDistance} ${distanceUnit}` : '—'} • ${hasPreviousTime ? formatSetTime(previousSet.timeSeconds) : '—'}`
+              : '';
             const pace = formatTimeDistancePace(set.distance, set.timeSeconds, distanceUnit);
             return `
               <tr class="set-row ${set.completed ? 'completed-set' : ''}">
                 <td class="set-num-badge">${set.setNum}</td>
-                <td class="set-last-value">${escapeHtml(lastSummary)}</td>
+                <td class="set-last-value">
+                  ${previousSet
+                    ? `<button type="button" class="previous-set-copy" data-set="${setIdx}" aria-label="Copy previous set ${setIdx + 1}: ${escapeHtml(previousLabel)}">${escapeHtml(previousLabel)}</button>`
+                    : '<span class="previous-set-empty">—</span>'}
+                </td>
                 <td>
-                  <input type="number" min="0" step="0.1" inputmode="decimal" class="form-group input set-input set-distance-input" data-set="${setIdx}" value="${set.distance ?? ''}" aria-label="Distance in ${distanceUnit}">
+                  <input type="number" min="0" step="0.1" inputmode="decimal" class="form-group input set-input set-distance-input" data-set="${setIdx}" value="${escapeHtml(String(set.distance ?? ''))}" placeholder="${hasPreviousDistance ? escapeHtml(String(previousDistance)) : ''}" aria-label="Distance in ${distanceUnit}">
                 </td>
                 <td>
                   <div class="set-time-inputs">
-                    <input type="number" min="0" inputmode="numeric" class="form-group input set-input set-time-min-input" data-set="${setIdx}" value="${minutes}" aria-label="Minutes">
+                    <input type="number" min="0" inputmode="numeric" class="form-group input set-input set-time-min-input" data-set="${setIdx}" value="${minutes}" placeholder="${hasPreviousTime ? Math.floor(Number(previousSet.timeSeconds) / 60) : ''}" aria-label="Minutes">
                     <span>:</span>
-                    <input type="number" min="0" max="59" inputmode="numeric" class="form-group input set-input set-time-sec-input" data-set="${setIdx}" value="${seconds}" aria-label="Seconds">
+                    <input type="number" min="0" max="59" inputmode="numeric" class="form-group input set-input set-time-sec-input" data-set="${setIdx}" value="${seconds}" placeholder="${hasPreviousTime ? String(Number(previousSet.timeSeconds) % 60).padStart(2, '0') : ''}" aria-label="Seconds">
                   </div>
                 </td>
                 <td><span class="set-pace-display" data-set="${setIdx}">${pace || '—'}</span></td>
@@ -4760,30 +4891,47 @@ function renderActiveWorkout() {
         <thead>
           <tr>
             <th>Set</th>
-            <th>Last</th>
-            <th>Lbs</th>
+            <th>Previous</th>
+            <th>${weightUnit === 'kg' ? 'Kg' : 'Lbs'}</th>
             <th>Reps</th>
             <th>✓</th>
           </tr>
         </thead>
         <tbody>
-          ${exItem.sets.map((set, setIdx) => `
-            <tr class="set-row ${set.completed ? 'completed-set' : ''}">
-              <td class="set-num-badge">${set.setNum}</td>
-              <td style="font-size: 0.75rem; color: var(--text-muted);">${stats.lastSession.split(',')[setIdx] || '-'}</td>
-              <td>
-                <input type="number" class="form-group input set-input set-weight-input" data-ex="${exIdx}" data-set="${setIdx}" value="${set.weight ?? ''}" placeholder="135">
-              </td>
-              <td>
-                <input type="number" class="form-group input set-input set-reps-input" data-ex="${exIdx}" data-set="${setIdx}" value="${set.reps ?? ''}" placeholder="10">
-              </td>
-              <td>
-                <button class="set-check-btn ${set.completed ? 'checked' : ''}" data-ex="${exIdx}" data-set="${setIdx}">
-                  ${set.completed ? '✓' : ''}
-                </button>
-              </td>
-            </tr>
-          `).join('')}
+          ${exItem.sets.map((set, setIdx) => {
+            const previousSet = getPreviousWorkoutSet(previousWorkoutExercise, trackingMode, setIdx);
+            const hasPreviousWeight = previousSet &&
+              previousSet.weight !== '' && previousSet.weight !== undefined && previousSet.weight !== null;
+            const hasPreviousReps = previousSet &&
+              previousSet.reps !== '' && previousSet.reps !== undefined && previousSet.reps !== null;
+            const previousWeight = hasPreviousWeight
+              ? formatWorkoutWeightValue(previousSet.weight, weightUnit)
+              : '';
+            const previousLabel = previousSet
+              ? `Prev: ${hasPreviousWeight ? previousWeight : '—'} × ${hasPreviousReps ? previousSet.reps : '—'}`
+              : '';
+            return `
+              <tr class="set-row ${set.completed ? 'completed-set' : ''}">
+                <td class="set-num-badge">${set.setNum}</td>
+                <td class="set-last-value">
+                  ${previousSet
+                    ? `<button type="button" class="previous-set-copy" data-set="${setIdx}" aria-label="Copy previous set ${setIdx + 1}: ${escapeHtml(previousLabel)}">${escapeHtml(previousLabel)}</button>`
+                    : '<span class="previous-set-empty">—</span>'}
+                </td>
+                <td>
+                  <input type="number" class="form-group input set-input set-weight-input" data-ex="${exIdx}" data-set="${setIdx}" value="${escapeHtml(formatWorkoutWeightValue(set.weight, weightUnit))}" placeholder="${hasPreviousWeight ? escapeHtml(previousWeight) : '135'}">
+                </td>
+                <td>
+                  <input type="number" class="form-group input set-input set-reps-input" data-ex="${exIdx}" data-set="${setIdx}" value="${escapeHtml(String(set.reps ?? ''))}" placeholder="${hasPreviousReps ? escapeHtml(String(previousSet.reps)) : '10'}">
+                </td>
+                <td>
+                  <button class="set-check-btn ${set.completed ? 'checked' : ''}" data-ex="${exIdx}" data-set="${setIdx}">
+                    ${set.completed ? '✓' : ''}
+                  </button>
+                </td>
+              </tr>
+            `;
+          }).join('')}
         </tbody>
       </table>
     `;
@@ -4808,6 +4956,18 @@ function renderActiveWorkout() {
               <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
             </svg>
           </button>
+        </div>
+      </div>
+
+      <div class="exercise-sticky-note">
+        <button type="button" class="exercise-note-toggle" aria-expanded="false">
+          <span class="exercise-note-preview">${exerciseNote
+            ? `📌 Note: ${escapeHtml(exerciseNote.trim().replace(/\s+/g, ' ').slice(0, 80))}`
+            : '+ Add note'}</span>
+          <span class="exercise-note-chevron" aria-hidden="true">▾</span>
+        </button>
+        <div class="exercise-note-editor hidden">
+          <textarea class="exercise-note-input" rows="2" placeholder="Add a note for this exercise..." aria-label="Note for ${escapeHtml(exItem.name)}">${escapeHtml(exerciseNote)}</textarea>
         </div>
       </div>
 
@@ -4852,6 +5012,67 @@ function renderActiveWorkout() {
     // Listeners inside exercise card
     card.querySelector('.exercise-title-clickable').addEventListener('click', () => {
       openExerciseDetailModal(exItem.exerciseId, trackingMode, distanceUnit);
+    });
+
+    const noteToggle = card.querySelector('.exercise-note-toggle');
+    const noteEditor = card.querySelector('.exercise-note-editor');
+    const noteInput = card.querySelector('.exercise-note-input');
+    noteToggle.addEventListener('click', () => {
+      const expanded = noteToggle.getAttribute('aria-expanded') !== 'true';
+      noteToggle.setAttribute('aria-expanded', String(expanded));
+      noteEditor.classList.toggle('hidden', !expanded);
+      if (expanded) noteInput.focus();
+    });
+    noteInput.addEventListener('input', () => {
+      const value = noteInput.value;
+      if (!appData.exerciseNotes) appData.exerciseNotes = {};
+      if (noteKey) {
+        if (value) appData.exerciseNotes[noteKey] = value;
+        else delete appData.exerciseNotes[noteKey];
+      }
+      const preview = value.trim().replace(/\s+/g, ' ').slice(0, 80);
+      card.querySelector('.exercise-note-preview').textContent = preview
+        ? `📌 Note: ${preview}`
+        : '+ Add note';
+      saveData();
+    });
+
+    card.querySelectorAll('.previous-set-copy').forEach(button => {
+      button.addEventListener('click', () => {
+        const setIdx = Number(button.dataset.set);
+        const previousSet = getPreviousWorkoutSet(previousWorkoutExercise, trackingMode, setIdx);
+        const set = exItem.sets[setIdx];
+        if (!previousSet || !set) return;
+
+        const row = button.closest('tr');
+        if (trackingMode === 'time_distance') {
+          const previousDistanceUnit = previousWorkoutExercise.exercise.distanceUnit === 'm' ? 'm' : 'km';
+          const hasDistance = previousSet.distance !== '' &&
+            previousSet.distance !== undefined && previousSet.distance !== null;
+          const hasTime = previousSet.timeSeconds !== '' &&
+            previousSet.timeSeconds !== undefined && previousSet.timeSeconds !== null;
+          set.distance = hasDistance
+            ? convertWorkoutDistance(previousSet.distance, previousDistanceUnit, distanceUnit)
+            : '';
+          set.timeSeconds = hasTime ? previousSet.timeSeconds : '';
+          row.querySelector('.set-distance-input').value = set.distance;
+          const totalSeconds = Number(set.timeSeconds) || 0;
+          row.querySelector('.set-time-min-input').value = hasTime ? Math.floor(totalSeconds / 60) : '';
+          row.querySelector('.set-time-sec-input').value = hasTime ? totalSeconds % 60 : '';
+          const pace = formatTimeDistancePace(set.distance, set.timeSeconds, distanceUnit);
+          row.querySelector('.set-pace-display').textContent = pace || '—';
+        } else {
+          const hasWeight = previousSet.weight !== '' &&
+            previousSet.weight !== undefined && previousSet.weight !== null;
+          const hasReps = previousSet.reps !== '' &&
+            previousSet.reps !== undefined && previousSet.reps !== null;
+          set.weight = hasWeight ? previousSet.weight : '';
+          set.reps = hasReps ? previousSet.reps : '';
+          row.querySelector('.set-weight-input').value = formatWorkoutWeightValue(set.weight, weightUnit);
+          row.querySelector('.set-reps-input').value = set.reps;
+        }
+        saveActiveWorkoutDraft();
+      });
     });
 
     card.querySelectorAll('[data-active-mode]').forEach(button => {
@@ -4930,7 +5151,9 @@ function renderActiveWorkout() {
     card.querySelectorAll('.set-weight-input').forEach(input => {
       input.addEventListener('input', (e) => {
         const setI = e.target.dataset.set;
-        exItem.sets[setI].weight = e.target.value;
+        exItem.sets[setI].weight = e.target.value === ''
+          ? ''
+          : weightToLbs(Number(e.target.value), weightUnit);
         saveActiveWorkoutDraft();
       });
       input.addEventListener('blur', saveActiveWorkoutDraft);

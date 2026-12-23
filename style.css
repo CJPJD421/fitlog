@@ -2409,6 +2409,93 @@ body {
   color: var(--text-muted);
 }
 
+.exercise-sticky-note {
+  border: 1px solid var(--card-border);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.exercise-note-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 9px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.74rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.exercise-note-preview {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.exercise-note-chevron {
+  flex: 0 0 auto;
+  margin-left: 8px;
+  transition: transform 0.15s ease;
+}
+
+.exercise-note-toggle[aria-expanded="true"] .exercise-note-chevron {
+  transform: rotate(180deg);
+}
+
+.exercise-note-editor {
+  padding: 0 8px 8px;
+}
+
+.exercise-note-input {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 7px 8px;
+  border: 1px solid var(--card-border);
+  border-radius: 7px;
+  background: var(--bg-dark);
+  color: var(--text-main);
+  font: inherit;
+  font-size: 0.78rem;
+  resize: vertical;
+}
+
+.previous-set-copy,
+.previous-set-empty {
+  display: inline-block;
+  max-width: 100%;
+  padding: 4px 2px;
+  overflow: hidden;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.72rem;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.previous-set-copy {
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+  touch-action: manipulation;
+}
+
+.previous-set-copy:hover,
+.previous-set-copy:focus-visible {
+  color: var(--text-main);
+}
+
 /* Set Table Styling */
 .set-table {
   width: 100%;
