@@ -1508,6 +1508,8 @@ body {
 .api-item-info {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  flex: 1;
 }
 
 .api-item-title {
@@ -1521,6 +1523,11 @@ body {
 .api-item-sub {
   font-size: 0.75rem;
   color: var(--text-muted);
+}
+
+.api-item-secondary {
+  color: #a1a1aa;
+  font-size: 0.68rem;
 }
 
 /* Preview Cards */

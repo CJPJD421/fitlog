@@ -1267,7 +1267,7 @@
     <div id="custom-exercise-modal" class="modal-overlay hidden" style="z-index: 140;">
       <div class="modal-card card">
         <div class="modal-header">
-          <h2>Create Custom Exercise</h2>
+          <h2 id="custom-exercise-modal-title">Create Custom Exercise</h2>
           <button id="close-custom-exercise-btn" class="btn btn-icon btn-ghost">&times;</button>
         </div>
         <form id="custom-exercise-form" class="form-grid">
@@ -1276,30 +1276,46 @@
             <input type="text" id="custom-ex-name" placeholder="e.g. Incline Cable Fly" required>
           </div>
 
-          <div class="form-row split-2">
-            <div class="form-group">
-              <label for="custom-ex-muscle">Target Muscle</label>
-              <select id="custom-ex-muscle" required>
-                <option value="Chest">Chest</option>
-                <option value="Back">Back</option>
-                <option value="Shoulders">Shoulders</option>
-                <option value="Biceps">Biceps</option>
-                <option value="Triceps">Triceps</option>
-                <option value="Quadriceps">Quadriceps</option>
-                <option value="Hamstrings">Hamstrings</option>
-                <option value="Calves">Calves</option>
-                <option value="Abs / Core">Abs / Core</option>
-                <option value="Glutes">Glutes</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label for="custom-ex-category">Category</label>
-              <select id="custom-ex-category" required>
-                <option value="strength">Strength</option>
-                <option value="stretching">Stretching</option>
-                <option value="cardio">Cardio</option>
-              </select>
-            </div>
+          <div class="form-group">
+            <label for="custom-ex-muscle">Primary Muscle Group</label>
+            <select id="custom-ex-muscle" required>
+              <option value="Chest">Chest</option>
+              <option value="Back">Back</option>
+              <option value="Shoulders">Shoulders</option>
+              <option value="Biceps">Biceps</option>
+              <option value="Triceps">Triceps</option>
+              <option value="Quadriceps">Quadriceps</option>
+              <option value="Hamstrings">Hamstrings</option>
+              <option value="Calves">Calves</option>
+              <option value="Abs / Core">Abs / Core</option>
+              <option value="Glutes">Glutes</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="custom-ex-secondary-muscle">Secondary Muscle Group (Optional)</label>
+            <select id="custom-ex-secondary-muscle">
+              <option value="">None</option>
+              <option value="Chest">Chest</option>
+              <option value="Back">Back</option>
+              <option value="Shoulders">Shoulders</option>
+              <option value="Biceps">Biceps</option>
+              <option value="Triceps">Triceps</option>
+              <option value="Quadriceps">Quadriceps</option>
+              <option value="Hamstrings">Hamstrings</option>
+              <option value="Calves">Calves</option>
+              <option value="Abs / Core">Abs / Core</option>
+              <option value="Glutes">Glutes</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="custom-ex-category">Category</label>
+            <select id="custom-ex-category" required>
+              <option value="strength">Strength</option>
+              <option value="stretching">Stretching</option>
+              <option value="cardio">Cardio</option>
+            </select>
           </div>
 
           <div class="form-group">

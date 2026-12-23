@@ -75,6 +75,7 @@ let appData = {
   ...defaultData,
   profile: normalizeProfileData(defaultData.profile),
   weightLogs: normalizeWeightLogs(defaultData.weightLogs),
+  customExercises: normalizeCustomExercises(defaultData.customExercises),
   waterLogs: normalizeWaterLogs(defaultData.waterLogs),
   schedule: normalizeScheduleData(defaultData.schedule),
   caloriePlan: normalizeCaloriePlan(defaultData.caloriePlan),
@@ -131,6 +132,7 @@ let restTimerAudioContext = null;
 let savedActiveWorkoutDraft = null;
 let isResettingAppData = false;
 let currentEditingRoutineId = null;
+let currentEditingCustomExerciseId = null;
 let currentEditingRoutineExercises = [];
 let exercisePickerCallback = null;
 let exerciseDetailBackAction = null;
@@ -265,6 +267,37 @@ function normalizeProfileData(data) {
     ...profile,
     currentWeightLbs: Number.isFinite(currentWeightLbs) && currentWeightLbs > 0 ? currentWeightLbs : null
   };
+}
+
+function getSecondaryMuscleGroups(exercise) {
+  const secondaryMuscles = exercise && Array.isArray(exercise.secondaryMuscles)
+    ? exercise.secondaryMuscles
+    : exercise && Array.isArray(exercise.secondary_muscles)
+      ? exercise.secondary_muscles
+      : exercise && typeof exercise.secondaryMuscle === 'string' ? [exercise.secondaryMuscle] : [];
+  const primaryMuscles = exercise && Array.isArray(exercise.primary_muscles)
+    ? exercise.primary_muscles
+    : [];
+  const primaryKeys = new Set(primaryMuscles
+    .filter(muscle => typeof muscle === 'string')
+    .map(muscle => muscle.trim().toLowerCase()));
+  const seen = new Set();
+  return secondaryMuscles.filter(muscle => {
+    if (typeof muscle !== 'string' || !muscle.trim()) return false;
+    const key = muscle.trim().toLowerCase();
+    if (primaryKeys.has(key) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).map(muscle => muscle.trim());
+}
+
+function normalizeCustomExercises(data) {
+  if (!Array.isArray(data)) return [];
+  return data.filter(exercise => exercise && typeof exercise === 'object' && !Array.isArray(exercise))
+    .map(exercise => ({
+      ...exercise,
+      secondaryMuscles: getSecondaryMuscleGroups(exercise)
+    }));
 }
 
 function normalizeWeightLogs(data) {
@@ -432,7 +465,7 @@ function loadData() {
         initializedDates: parsed.initializedDates || {},
         repeats: parsed.repeats || [],
         customMeals: parsed.customMeals || [],
-        customExercises: parsed.customExercises || [],
+        customExercises: normalizeCustomExercises(parsed.customExercises),
         routines: parsed.routines || [],
         workoutHistory: parsed.workoutHistory || [],
         exerciseStats: parsed.exerciseStats || {},
@@ -454,6 +487,8 @@ function loadData() {
       }
       normalizeRoutineTrackingModes(appData.routines);
       const routineTypesMigrated = normalizeRoutineTypes(appData.routines);
+      const customExercisesNeedMigration =
+        JSON.stringify(appData.customExercises) !== JSON.stringify(parsed.customExercises);
       const schedulePattern = getSchedulePattern();
       const scheduleNeedsMigration =
         typeof sourceSchedule.name !== 'string' ||
@@ -467,12 +502,13 @@ function loadData() {
         typeof parsed.extraRoutinesByDate !== 'object' ||
         Array.isArray(parsed.extraRoutinesByDate);
       const waterLogsNeedMigration = JSON.stringify(appData.waterLogs) !== JSON.stringify(parsed.waterLogs);
-      if (routineTypesMigrated || scheduleNeedsMigration || waterLogsNeedMigration) saveData();
+      if (routineTypesMigrated || customExercisesNeedMigration || scheduleNeedsMigration || waterLogsNeedMigration) saveData();
     } else {
       appData = {
         ...defaultData,
         profile: normalizeProfileData(defaultData.profile),
         weightLogs: normalizeWeightLogs(defaultData.weightLogs),
+        customExercises: normalizeCustomExercises(defaultData.customExercises),
         waterLogs: normalizeWaterLogs(defaultData.waterLogs),
         schedule: normalizeScheduleData(defaultData.schedule),
         extraRoutinesByDate: normalizeExtraRoutinesByDate(defaultData.extraRoutinesByDate),
@@ -488,6 +524,7 @@ function loadData() {
       ...defaultData,
       profile: normalizeProfileData(defaultData.profile),
       weightLogs: normalizeWeightLogs(defaultData.weightLogs),
+      customExercises: normalizeCustomExercises(defaultData.customExercises),
       waterLogs: normalizeWaterLogs(defaultData.waterLogs),
       schedule: normalizeScheduleData(defaultData.schedule),
       extraRoutinesByDate: normalizeExtraRoutinesByDate(defaultData.extraRoutinesByDate),
@@ -2303,7 +2340,7 @@ function setupBackupHandlers() {
           initializedDates: imported.initializedDates || {},
           repeats: imported.repeats || [],
           customMeals: imported.customMeals || [],
-          customExercises: imported.customExercises || [],
+          customExercises: normalizeCustomExercises(imported.customExercises),
           routines: imported.routines || [],
           workoutHistory: imported.workoutHistory || [],
           exerciseStats: imported.exerciseStats || {},
@@ -3508,7 +3545,12 @@ function formatMuscleName(str) {
 
 function getExerciseById(id) {
   const custom = (appData.customExercises || []).find(e => e.id === id);
-  if (custom) return custom;
+  if (custom) {
+    return {
+      ...custom,
+      secondary_muscles: getSecondaryMuscleGroups(custom)
+    };
+  }
 
   const repdb = repdbExerciseLibrary.find(e => e.id === id || e.slug === id);
   if (repdb) {
@@ -3735,6 +3777,42 @@ function setupWorkoutSubtabs() {
 }
 
 // --- Handlers & Listeners ---
+function updateCustomExerciseSecondaryOptions() {
+  const primarySelect = document.getElementById('custom-ex-muscle');
+  const secondarySelect = document.getElementById('custom-ex-secondary-muscle');
+  Array.from(secondarySelect.options).forEach(option => {
+    option.disabled = Boolean(option.value && option.value === primarySelect.value);
+  });
+  if (secondarySelect.value && secondarySelect.value === primarySelect.value) {
+    secondarySelect.value = '';
+  }
+}
+
+function openCustomExerciseForm(customExercise = null) {
+  const form = document.getElementById('custom-exercise-form');
+  const existingExercise = customExercise
+    ? (appData.customExercises || []).find(exercise => exercise.id === customExercise.id) || customExercise
+    : null;
+  form.reset();
+  currentEditingCustomExerciseId = existingExercise ? existingExercise.id : null;
+  document.getElementById('custom-exercise-modal-title').textContent =
+    existingExercise ? 'Edit Custom Exercise' : 'Create Custom Exercise';
+  document.getElementById('custom-ex-name').value = existingExercise ? existingExercise.name : '';
+  const primaryMuscle = existingExercise && existingExercise.primary_muscles && existingExercise.primary_muscles[0]
+    ? formatMuscleName(existingExercise.primary_muscles[0])
+    : 'Chest';
+  document.getElementById('custom-ex-muscle').value = primaryMuscle;
+  const secondaryMuscle = existingExercise
+    ? getSecondaryMuscleGroups(existingExercise)
+      .map(formatMuscleName)
+      .find(muscle => muscle !== document.getElementById('custom-ex-muscle').value)
+    : '';
+  document.getElementById('custom-ex-secondary-muscle').value = secondaryMuscle || '';
+  document.getElementById('custom-ex-category').value = existingExercise ? existingExercise.category || 'strength' : 'strength';
+  updateCustomExerciseSecondaryOptions();
+  document.getElementById('custom-exercise-modal').classList.remove('hidden');
+}
+
 function setupWorkoutHandlers() {
   document.getElementById('resume-workout-btn').addEventListener('click', resumeActiveWorkout);
   document.getElementById('discard-workout-draft-btn').addEventListener('click', discardSavedWorkoutDraft);
@@ -3895,8 +3973,7 @@ function setupWorkoutHandlers() {
   document.getElementById('exercise-category-filter').addEventListener('change', renderExercisePickerList);
 
   document.getElementById('open-custom-exercise-modal-btn').addEventListener('click', () => {
-    document.getElementById('custom-exercise-form').reset();
-    document.getElementById('custom-exercise-modal').classList.remove('hidden');
+    openCustomExerciseForm();
   });
 
   // Exercise Detail Modal Close
@@ -3916,41 +3993,61 @@ function setupWorkoutHandlers() {
 
   // Custom Exercise Form Submit
   const customExForm = document.getElementById('custom-exercise-form');
+  document.getElementById('custom-ex-muscle').addEventListener('change', updateCustomExerciseSecondaryOptions);
   document.getElementById('close-custom-exercise-btn').addEventListener('click', () => {
     document.getElementById('custom-exercise-modal').classList.add('hidden');
+    currentEditingCustomExerciseId = null;
   });
   document.getElementById('cancel-custom-exercise-btn').addEventListener('click', () => {
     document.getElementById('custom-exercise-modal').classList.add('hidden');
+    currentEditingCustomExerciseId = null;
   });
 
   customExForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const name = document.getElementById('custom-ex-name').value.trim();
     const muscle = document.getElementById('custom-ex-muscle').value;
+    const selectedSecondaryMuscle = document.getElementById('custom-ex-secondary-muscle').value;
+    const secondaryMuscles = selectedSecondaryMuscle &&
+      selectedSecondaryMuscle.toLowerCase() !== muscle.toLowerCase()
+      ? [selectedSecondaryMuscle]
+      : [];
     const category = document.getElementById('custom-ex-category').value;
+    const existingIndex = currentEditingCustomExerciseId
+      ? (appData.customExercises || []).findIndex(exercise => exercise.id === currentEditingCustomExerciseId)
+      : -1;
+    const existingExercise = existingIndex >= 0 ? appData.customExercises[existingIndex] : null;
 
     const startFile = document.getElementById('custom-ex-start-img').files[0];
     const peakFile = document.getElementById('custom-ex-peak-img').files[0];
 
-    const startImgUrl = await compressImageFile(startFile);
-    const peakImgUrl = await compressImageFile(peakFile);
+    const startImgUrl = startFile
+      ? await compressImageFile(startFile)
+      : existingExercise ? existingExercise.startImgUrl || null : null;
+    const peakImgUrl = peakFile
+      ? await compressImageFile(peakFile)
+      : existingExercise ? existingExercise.peakImgUrl || null : null;
 
     const customEx = {
-      id: 'custom_ex_' + Date.now(),
+      ...(existingExercise || {}),
+      id: existingExercise ? existingExercise.id : 'custom_ex_' + Date.now(),
       name,
       category,
       primary_muscles: [muscle],
+      secondaryMuscles,
       startImgUrl,
       peakImgUrl,
       isCustom: true
     };
 
     if (!appData.customExercises) appData.customExercises = [];
-    appData.customExercises.push(customEx);
+    if (existingIndex >= 0) appData.customExercises[existingIndex] = customEx;
+    else appData.customExercises.push(customEx);
     saveData();
 
     document.getElementById('custom-exercise-modal').classList.add('hidden');
-    showToast(`Custom exercise "${name}" created!`);
+    currentEditingCustomExerciseId = null;
+    showToast(existingExercise ? `Custom exercise "${name}" updated!` : `Custom exercise "${name}" created!`);
 
     // Refresh picker list if open
     renderExercisePickerList();
@@ -4214,12 +4311,17 @@ function renderExercisePickerList() {
 
   // Merge custom + repdb
   const allExercises = [
-    ...(appData.customExercises || []),
+    ...(appData.customExercises || []).map(exercise => ({
+      ...exercise,
+      primary_muscles: (exercise.primary_muscles || []).map(formatMuscleName),
+      secondary_muscles: getSecondaryMuscleGroups(exercise).map(formatMuscleName)
+    })),
     ...repdbExerciseLibrary.map(r => ({
       id: r.id || r.slug,
       name: r.name || r.name_en,
       category: r.category || 'strength',
       primary_muscles: r.primary_muscles ? r.primary_muscles.map(formatMuscleName) : [formatMuscleName(r.body_part)],
+      secondary_muscles: (r.secondary_muscles || []).map(formatMuscleName),
       images: r.images
     }))
   ];
@@ -4240,18 +4342,29 @@ function renderExercisePickerList() {
     const item = document.createElement('div');
     item.className = 'api-result-item';
     const muscleStr = ex.primary_muscles ? ex.primary_muscles.join(', ') : 'General';
+    const secondaryMuscleStr = (ex.secondary_muscles || []).join(', ');
 
     item.innerHTML = `
       <div class="api-item-info">
         <span class="api-item-title">${escapeHtml(ex.name)} ${ex.isCustom ? '<span class="badge">Custom</span>' : ''}</span>
-        <span class="api-item-sub">${muscleStr} • ${ex.category || 'strength'}</span>
+        <span class="api-item-sub">${escapeHtml(muscleStr)} • ${escapeHtml(ex.category || 'strength')}</span>
+        ${secondaryMuscleStr ? `<span class="api-item-secondary">Secondary: ${escapeHtml(secondaryMuscleStr)}</span>` : ''}
       </div>
       <a class="exercise-youtube-link" href="${escapeHtml(getExerciseYouTubeSearchUrl(ex.name))}" target="_blank" rel="noopener noreferrer">YouTube</a>
+      ${ex.isCustom ? '<button type="button" class="btn btn-xs btn-outline edit-custom-exercise-btn">Edit</button>' : ''}
     `;
 
     item.querySelector('.exercise-youtube-link').addEventListener('click', event => {
       event.stopPropagation();
     });
+    const editButton = item.querySelector('.edit-custom-exercise-btn');
+    if (editButton) {
+      editButton.setAttribute('aria-label', `Edit ${ex.name}`);
+      editButton.addEventListener('click', event => {
+        event.stopPropagation();
+        openCustomExerciseForm(ex);
+      });
+    }
 
     item.addEventListener('click', () => {
       document.getElementById('exercise-picker-modal').classList.add('hidden');
