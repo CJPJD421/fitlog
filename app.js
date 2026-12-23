@@ -19,6 +19,7 @@ const defaultData = {
     currentWeightLbs: null
   },
   weightLogs: {},
+  waterLogs: {},
   schedule: {
     name: 'Workout Cycle',
     preset: '5on2off',
@@ -74,6 +75,7 @@ let appData = {
   ...defaultData,
   profile: normalizeProfileData(defaultData.profile),
   weightLogs: normalizeWeightLogs(defaultData.weightLogs),
+  waterLogs: normalizeWaterLogs(defaultData.waterLogs),
   schedule: normalizeScheduleData(defaultData.schedule),
   caloriePlan: normalizeCaloriePlan(defaultData.caloriePlan),
   pushPull: normalizePushPullData(defaultData.pushPull)
@@ -277,6 +279,18 @@ function normalizeWeightLogs(data) {
   return weightLogs;
 }
 
+function normalizeWaterLogs(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
+  const waterLogs = {};
+  Object.keys(data).forEach(date => {
+    const waterMl = Number(data[date]);
+    if (Number.isFinite(getUtcDayNumber(date)) && Number.isFinite(waterMl) && waterMl >= 0) {
+      waterLogs[date] = Math.round(waterMl / 500) * 500;
+    }
+  });
+  return waterLogs;
+}
+
 function normalizeRoutineTrackingModes(routines) {
   (routines || []).forEach(routine => {
     (routine.exercises || []).forEach(exercise => {
@@ -409,6 +423,7 @@ function loadData() {
         user: { ...defaultData.user, ...(parsed.user || {}) },
         profile: normalizeProfileData(parsed.profile),
         weightLogs: normalizeWeightLogs(parsed.weightLogs),
+        waterLogs: normalizeWaterLogs(parsed.waterLogs),
         schedule: normalizeScheduleData(parsed.schedule),
         extraRoutinesByDate: normalizeExtraRoutinesByDate(parsed.extraRoutinesByDate),
         caloriePlan: normalizeCaloriePlan(parsed.caloriePlan),
@@ -451,12 +466,14 @@ function loadData() {
         !parsed.extraRoutinesByDate ||
         typeof parsed.extraRoutinesByDate !== 'object' ||
         Array.isArray(parsed.extraRoutinesByDate);
-      if (routineTypesMigrated || scheduleNeedsMigration) saveData();
+      const waterLogsNeedMigration = JSON.stringify(appData.waterLogs) !== JSON.stringify(parsed.waterLogs);
+      if (routineTypesMigrated || scheduleNeedsMigration || waterLogsNeedMigration) saveData();
     } else {
       appData = {
         ...defaultData,
         profile: normalizeProfileData(defaultData.profile),
         weightLogs: normalizeWeightLogs(defaultData.weightLogs),
+        waterLogs: normalizeWaterLogs(defaultData.waterLogs),
         schedule: normalizeScheduleData(defaultData.schedule),
         extraRoutinesByDate: normalizeExtraRoutinesByDate(defaultData.extraRoutinesByDate),
         caloriePlan: normalizeCaloriePlan(defaultData.caloriePlan),
@@ -471,6 +488,7 @@ function loadData() {
       ...defaultData,
       profile: normalizeProfileData(defaultData.profile),
       weightLogs: normalizeWeightLogs(defaultData.weightLogs),
+      waterLogs: normalizeWaterLogs(defaultData.waterLogs),
       schedule: normalizeScheduleData(defaultData.schedule),
       extraRoutinesByDate: normalizeExtraRoutinesByDate(defaultData.extraRoutinesByDate),
       caloriePlan: normalizeCaloriePlan(defaultData.caloriePlan),
@@ -1292,6 +1310,87 @@ function foodDisplayName(item) {
   return amount ? `${item.name} (${amount})` : item.name;
 }
 
+function getRecommendedDailyWaterGoal() {
+  const profile = appData.profile || {};
+  const bmr = (appData.caloriePlan && appData.caloriePlan.bmr) || {};
+  const weightLbs = getLatestKnownWeightLbs();
+  const profileWeightKg = Number(profile.weightKg);
+  const weightKg = Number.isFinite(weightLbs) && weightLbs > 0
+    ? weightLbs * 0.45359237
+    : Number.isFinite(profileWeightKg) && profileWeightKg > 0 ? profileWeightKg : 70;
+  const ageValue = Number(bmr.age || profile.age);
+  const age = Number.isFinite(ageValue) && ageValue > 0 ? ageValue : 30;
+  const heightInchesValue = Number(bmr.heightInches || profile.heightInches);
+  const heightCmValue = Number(profile.heightCm);
+  const heightCm = Number.isFinite(heightInchesValue) && heightInchesValue > 0
+    ? heightInchesValue * 2.54
+    : Number.isFinite(heightCmValue) && heightCmValue > 0 ? heightCmValue : 170;
+  const sex = String(bmr.sex || profile.sex || 'male').toLowerCase();
+  let recommendedMl = weightKg * 35;
+  if (sex === 'male') recommendedMl += 250;
+  if (heightCm >= 180) recommendedMl += 150;
+  else if (heightCm < 160) recommendedMl -= 100;
+  if (age >= 55) recommendedMl -= 150;
+  const recommendedBottles = Math.max(3, Math.min(10, Math.round(recommendedMl / 500)));
+  const recommendedMlRounded = recommendedBottles * 500;
+  return { recommendedMl: recommendedMlRounded, recommendedBottles };
+}
+
+function getWaterLogMl(dateStr) {
+  const waterMl = Number((appData.waterLogs || {})[dateStr]);
+  return Number.isFinite(waterMl) && waterMl > 0 ? waterMl : 0;
+}
+
+function formatWaterLiters(waterMl) {
+  return `${(waterMl / 1000).toFixed(1)} L`;
+}
+
+function renderWaterTracker(targetId, dateStr, editable) {
+  const container = document.getElementById(targetId);
+  if (!container) return;
+  const waterMl = getWaterLogMl(dateStr);
+  const { recommendedMl, recommendedBottles } = getRecommendedDailyWaterGoal();
+  const waterBottles = Math.floor(waterMl / 500);
+  const bottleCount = Math.max(recommendedBottles, waterBottles);
+  const bottleIcons = Array.from({ length: bottleCount }, (_, index) => {
+    const filled = index < waterBottles;
+    return `<span class="water-bottle ${filled ? 'is-filled' : ''}" aria-hidden="true">
+      <svg viewBox="0 0 20 42" focusable="false">
+        <path class="water-bottle-fill" d="M5 17h10v18.5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z"/>
+        <path class="water-bottle-outline" d="M7 2h6v6l3 4v23.5a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V12l3-4z"/>
+        <path class="water-bottle-cap" d="M7 2h6v3H7z"/>
+      </svg>
+    </span>`;
+  }).join('');
+  const controls = editable
+    ? `<div class="water-tracker-controls">
+        <button type="button" class="btn btn-xs btn-outline water-adjust-button" data-delta="-1" aria-label="Remove 500 milliliters" ${waterMl <= 0 ? 'disabled' : ''}>-</button>
+        <button type="button" class="btn btn-xs btn-outline water-adjust-button" data-delta="1" aria-label="Add 500 milliliters">+</button>
+      </div>`
+    : '';
+  container.innerHTML = `
+    <div class="water-tracker-heading">
+      <strong>Water • 500 ml Bottles</strong>
+      ${controls}
+    </div>
+    <div class="water-bottles" role="img" aria-label="${waterBottles} of ${recommendedBottles} recommended bottles logged">
+      ${bottleIcons}
+    </div>
+    <div class="water-tracker-readout">${formatWaterLiters(waterMl)} / ${formatWaterLiters(recommendedMl)} goal
+      <span>${waterBottles} / ${recommendedBottles} bottles</span>
+    </div>
+  `;
+  if (!editable) return;
+  container.querySelectorAll('.water-adjust-button').forEach(button => {
+    button.addEventListener('click', () => {
+      const delta = Number(button.dataset.delta) * 500;
+      appData.waterLogs[dateStr] = Math.max(0, getWaterLogMl(dateStr) + delta);
+      saveData();
+      renderWaterTracker(targetId, dateStr, editable);
+    });
+  });
+}
+
 function renderDashboard() {
   const logs = appData.logs[currentDateStr] || [];
   const targets = appData.targets;
@@ -1338,6 +1437,7 @@ function renderDashboard() {
   updateMacroProgress('protein', totalProtein, targets.protein, 'g');
   updateMacroProgress('carbs', totalCarbs, targets.carbs, 'g');
   updateMacroProgress('fat', totalFat, targets.fat, 'g');
+  renderWaterTracker('nutrition-water-tracker', currentDateStr, true);
 }
 
 function updateMacroProgress(macroName, val, target, unit) {
@@ -2194,6 +2294,7 @@ function setupBackupHandlers() {
           user: { ...defaultData.user, ...(imported.user || {}) },
           profile: normalizeProfileData(imported.profile),
           weightLogs: normalizeWeightLogs(imported.weightLogs),
+          waterLogs: normalizeWaterLogs(imported.waterLogs),
           schedule: normalizeScheduleData(imported.schedule),
           extraRoutinesByDate: normalizeExtraRoutinesByDate(imported.extraRoutinesByDate),
           caloriePlan: normalizeCaloriePlan(imported.caloriePlan),
@@ -5319,6 +5420,25 @@ function getReportPaceStatus(actualRate, targetRate) {
   return directionalDifference > 0 ? 'Slightly Ahead' : 'Slightly Behind';
 }
 
+function calculateWaterReportStats(dates, periodStartDate) {
+  const waterLogs = appData.waterLogs || {};
+  const { recommendedMl } = getRecommendedDailyWaterGoal();
+  const dailyWaterValues = dates.map(date => getWaterLogMl(date));
+  const totalWaterMl = dailyWaterValues.reduce((total, waterMl) => total + waterMl, 0);
+  const highestDayMl = dailyWaterValues.length ? Math.max(...dailyWaterValues) : 0;
+  const priorHighestDayMl = Object.keys(waterLogs)
+    .filter(date => date < periodStartDate && Number.isFinite(getUtcDayNumber(date)))
+    .reduce((highest, date) => Math.max(highest, getWaterLogMl(date)), 0);
+  return {
+    totalWaterMl,
+    dailyAverageWaterMl: dates.length ? totalWaterMl / dates.length : 0,
+    recommendedMl,
+    daysGoalHit: dailyWaterValues.filter(waterMl => waterMl >= recommendedMl).length,
+    highestDayMl,
+    isNewAllTimePb: highestDayMl > 0 && highestDayMl > priorHighestDayMl
+  };
+}
+
 function calculateProgressReport(report) {
   const dates = report.dates;
   const dateSet = new Set(dates);
@@ -5474,6 +5594,7 @@ function calculateProgressReport(report) {
     scheduledSessions,
     completedScheduledSessions,
     completionPercent,
+    water: calculateWaterReportStats(dates, report.startDate),
     routineTypeCounts,
     routineTypeTimes,
     activeWorkoutSeconds,
@@ -5588,6 +5709,9 @@ function renderProgressReport(report) {
   const paceClass = stats.paceStatus === 'On Pace'
     ? 'on-pace'
     : stats.paceStatus === 'Slightly Ahead' ? 'ahead' : stats.paceStatus === 'Slightly Behind' ? 'behind' : '';
+  const waterPbText = stats.water.highestDayMl > 0
+    ? `${formatWaterLiters(stats.water.highestDayMl)} (${Math.round(stats.water.highestDayMl / 500)} bottles)`
+    : 'No water logged in this period';
 
   const body = document.getElementById('progress-report-body');
   body.innerHTML = `
@@ -5601,6 +5725,19 @@ function renderProgressReport(report) {
         ${renderReportStat('Days logged', `${stats.loggingDays} / ${stats.days}`, `Longest logging streak: ${stats.longestLoggingStreak} days`)}
       </div>
       <div class="progress-report-list">${routineTypeBreakdown}</div>
+    </section>
+
+    <section class="progress-report-section">
+      <h3>Water</h3>
+      <div class="progress-report-stat-grid">
+        ${renderReportStat('Total Water Drank', `${formatWaterLiters(stats.water.totalWaterMl)} / ${Math.round(stats.water.totalWaterMl / 500)} bottles`)}
+        ${renderReportStat('Daily Average vs. Recommended', `${formatWaterLiters(stats.water.dailyAverageWaterMl)} / ${formatWaterLiters(stats.water.recommendedMl)} avg`)}
+        ${renderReportStat('Days Goal Hit', `${stats.water.daysGoalHit} / ${stats.days} days`)}
+      </div>
+      <div class="water-report-pb">
+        <strong>Single-Day Water PB: ${escapeHtml(waterPbText)}</strong>
+        ${stats.water.isNewAllTimePb ? '<span class="progress-report-pb">New All-Time PB</span>' : ''}
+      </div>
     </section>
 
     <section class="progress-report-section">
@@ -6027,6 +6164,10 @@ function showDayLog(dateKey) {
     nutHtml += `<p class="section-desc" style="font-style: italic; margin: 4px 0;">No nutrition logged for this date.</p>`;
   }
   nutSection.innerHTML = nutHtml;
+  const dayWaterTracker = document.createElement('div');
+  dayWaterTracker.id = 'calendar-water-tracker';
+  dayWaterTracker.className = 'water-tracker calendar-water-tracker';
+  nutSection.appendChild(dayWaterTracker);
   const loggedWeight = getWeightForDate(dateKey);
   if (loggedWeight !== null || dateKey === getTodayDateStr()) {
     const weightSummary = document.createElement('div');
@@ -6065,6 +6206,7 @@ function showDayLog(dateKey) {
     nutSection.appendChild(weightSummary);
   }
   contentEl.appendChild(nutSection);
+  renderWaterTracker('calendar-water-tracker', dateKey, dateKey <= getTodayDateStr());
 
   // 2. WORKOUT SUMMARY
   const workoutSessions = (appData.workoutHistory || []).filter(w => w.date === dateKey);
