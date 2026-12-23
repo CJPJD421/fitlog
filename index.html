@@ -730,6 +730,7 @@
           <button class="seg-tab" data-modal-tab="barcode-tab">Barcode</button>
           <button class="seg-tab" data-modal-tab="manual-tab">Manual</button>
           <button class="seg-tab" data-modal-tab="mymeals-tab">My Meals</button>
+          <button class="seg-tab" data-modal-tab="favorites-tab" id="modal-favorites-tab">Favorites</button>
         </div>
 
         <!-- SUBTAB 1: Search -->
@@ -943,6 +944,14 @@
             + Create New Custom Meal / Recipe
           </button>
         </div>
+
+        <!-- SUBTAB 5: Favorites -->
+        <div id="modal-tab-favorites-tab" class="modal-tab-panel">
+          <p class="section-desc">Saved foods and meals work offline. Adjust serving size after selecting Add / Log.</p>
+          <div id="favorites-list" class="favorites-list">
+            <!-- Dynamically populated -->
+          </div>
+        </div>
       </div>
     </div>
 
@@ -1048,6 +1057,18 @@
           <button id="close-repeat-modal-btn" class="btn btn-icon btn-ghost">&times;</button>
         </div>
         <form id="repeat-form" class="form-grid">
+          <div class="repeat-source-picker">
+            <label for="repeat-source-select">Start from a Custom Meal or Favorite</label>
+            <div class="form-row split-2">
+              <select id="repeat-source-select" class="full-select">
+                <option value="">Choose a custom meal or favorite...</option>
+              </select>
+              <button type="button" id="repeat-use-source-btn" class="btn btn-outline">Use selection</button>
+            </div>
+            <button type="button" id="repeat-search-source-btn" class="btn btn-secondary btn-full">Search foods</button>
+            <p id="repeat-source-status" class="section-desc">Search results and favorites are saved as offline snapshots.</p>
+          </div>
+
           <div class="form-group">
             <label for="repeat-name">Food Name</label>
             <input type="text" id="repeat-name" placeholder="e.g. Whey Protein Shake" required>

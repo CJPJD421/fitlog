@@ -57,6 +57,7 @@ const defaultData = {
   initializedDates: {},
   repeats: [],
   customMeals: [],
+  favorites: [],
   customExercises: [],
   routines: [],
   workoutHistory: [],
@@ -96,6 +97,7 @@ let selectedBarcodeItem = null;
 let currentMealIngredients = [];
 let currentEditingFoodEntryId = null;
 let currentCustomMealToLog = null;
+let selectedRepeatFoodSnapshot = null;
 
 function createFoodSearchSource(id, label, badgeLabel, search) {
   return {
@@ -475,6 +477,7 @@ function loadData() {
         initializedDates: parsed.initializedDates || {},
         repeats: parsed.repeats || [],
         customMeals: parsed.customMeals || [],
+        favorites: normalizeFavorites(parsed.favorites),
         customExercises: normalizeCustomExercises(parsed.customExercises),
         routines: parsed.routines || [],
         workoutHistory: parsed.workoutHistory || [],
@@ -502,6 +505,8 @@ function loadData() {
         JSON.stringify(appData.customExercises) !== JSON.stringify(parsed.customExercises);
       const exerciseNotesNeedMigration =
         JSON.stringify(appData.exerciseNotes) !== JSON.stringify(parsed.exerciseNotes);
+      const favoritesNeedMigration =
+        JSON.stringify(appData.favorites) !== JSON.stringify(parsed.favorites);
       const schedulePattern = getSchedulePattern();
       const scheduleNeedsMigration =
         typeof sourceSchedule.name !== 'string' ||
@@ -515,13 +520,14 @@ function loadData() {
         typeof parsed.extraRoutinesByDate !== 'object' ||
         Array.isArray(parsed.extraRoutinesByDate);
       const waterLogsNeedMigration = JSON.stringify(appData.waterLogs) !== JSON.stringify(parsed.waterLogs);
-      if (routineTypesMigrated || customExercisesNeedMigration || exerciseNotesNeedMigration ||
+      if (routineTypesMigrated || customExercisesNeedMigration || exerciseNotesNeedMigration || favoritesNeedMigration ||
           scheduleNeedsMigration || waterLogsNeedMigration) saveData();
     } else {
       appData = {
         ...defaultData,
         profile: normalizeProfileData(defaultData.profile),
         weightLogs: normalizeWeightLogs(defaultData.weightLogs),
+        favorites: normalizeFavorites(defaultData.favorites),
         customExercises: normalizeCustomExercises(defaultData.customExercises),
         exerciseNotes: normalizeExerciseNotes(defaultData.exerciseNotes),
         waterLogs: normalizeWaterLogs(defaultData.waterLogs),
@@ -539,6 +545,7 @@ function loadData() {
       ...defaultData,
       profile: normalizeProfileData(defaultData.profile),
       weightLogs: normalizeWeightLogs(defaultData.weightLogs),
+      favorites: normalizeFavorites(defaultData.favorites),
       customExercises: normalizeCustomExercises(defaultData.customExercises),
       exerciseNotes: normalizeExerciseNotes(defaultData.exerciseNotes),
       waterLogs: normalizeWaterLogs(defaultData.waterLogs),
@@ -583,7 +590,12 @@ function checkAndInitializeDateRepeats(dateStr) {
           unit: rep.unit || '',
           unitGramWeight: Number(rep.unitGramWeight) || null,
           densityGPerMl: Number(rep.densityGPerMl) || null,
-          isRepeat: true
+          isRepeat: true,
+          ...(rep.source ? {
+            source: rep.source,
+            sourceId: rep.sourceId,
+            foodSnapshot: rep.foodSnapshot
+          } : {})
         });
       });
     }
@@ -708,6 +720,7 @@ function renderAll() {
   renderMealLists();
   renderRepeatsList();
   renderMyMealsList();
+  renderFavoritesList();
   renderSettingsInputs();
   renderPushPullTracker();
 
@@ -1382,6 +1395,179 @@ function foodDisplayName(item) {
   return amount ? `${item.name} (${amount})` : item.name;
 }
 
+function getStableFoodSourceId(item) {
+  const providedId = item && (item.sourceId || item.fdcId || item.code || item.id);
+  if (providedId !== undefined && providedId !== null && String(providedId).trim()) {
+    return String(providedId).trim();
+  }
+  const identity = `${item && item.name || ''}|${item && (item.brand || item.subtitle) || ''}`
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+  return `name-${identity || 'food'}`;
+}
+
+function normalizeFavorites(data) {
+  if (!Array.isArray(data)) return [];
+  const favorites = [];
+  data.forEach(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return;
+    const source = ['usda', 'off', 'custom'].includes(item.source) ? item.source : null;
+    const name = typeof item.name === 'string' ? item.name.trim() : '';
+    if (!source || !name) return;
+    const idSource = typeof item.id === 'string' && item.id.startsWith(`${source}:`)
+      ? item.id.slice(source.length + 1)
+      : '';
+    const sourceId = String(item.sourceId || idSource || getStableFoodSourceId(item)).trim();
+    const originalServing = item.serving && typeof item.serving === 'object' ? item.serving : {};
+    const macros = item.macros && typeof item.macros === 'object' ? item.macros : {};
+    const servingGrams = positiveFoodNumber(originalServing.servingGrams) ||
+      positiveFoodNumber(originalServing.grams) ||
+      positiveFoodNumber(item.servingGrams);
+    const quantity = String(originalServing.quantity || item.quantityInput ||
+      (item.macroBasis === '100g' ? '100' : '1'));
+    const unit = String(originalServing.unit || item.unit ||
+      (item.macroBasis === '100g' ? 'g' : 'unit'));
+    const addedAt = typeof item.addedAt === 'string' && Number.isFinite(Date.parse(item.addedAt))
+      ? item.addedAt
+      : new Date().toISOString();
+    const macroBasis = ['100g', 'serving', 'entry'].includes(item.macroBasis)
+      ? item.macroBasis
+      : source === 'custom' ? 'serving' : '100g';
+    const numberOrZero = value => Number.isFinite(Number(value)) ? Number(value) : 0;
+    favorites.push({
+      ...item,
+      id: `${source}:${sourceId}`,
+      source,
+      sourceId,
+      name,
+      ...(typeof item.brand === 'string' && item.brand.trim() ? { brand: item.brand.trim() } : {}),
+      serving: {
+        ...originalServing,
+        quantity,
+        unit,
+        grams: servingGrams,
+        servingGrams,
+        densityGPerMl: positiveFoodNumber(originalServing.densityGPerMl) ||
+          positiveFoodNumber(item.densityGPerMl)
+      },
+      macros: {
+        ...macros,
+        kcal: numberOrZero(macros.kcal ?? item.kcal),
+        protein: numberOrZero(macros.protein ?? item.protein),
+        carbs: numberOrZero(macros.carbs ?? item.carbs),
+        fat: numberOrZero(macros.fat ?? item.fat)
+      },
+      macroBasis,
+      addedAt
+    });
+  });
+  return [...new Map(favorites.map(favorite => [favorite.id, favorite])).values()];
+}
+
+function createFoodFavoriteSnapshot(item, addedAt = new Date().toISOString()) {
+  const source = ['usda', 'off'].includes(item && item.source) ? item.source : 'off';
+  const sourceId = getStableFoodSourceId(item);
+  const servingGrams = positiveFoodNumber(item && item.servingGrams);
+  return normalizeFavorites([{
+    id: `${source}:${sourceId}`,
+    source,
+    sourceId,
+    name: item && item.name || 'Food',
+    brand: item && (item.brand || (source === 'off' ? item.subtitle : '')),
+    serving: {
+      quantity: servingGrams ? '1' : '100',
+      unit: servingGrams ? 'unit' : 'g',
+      grams: servingGrams || 100,
+      servingGrams,
+      densityGPerMl: positiveFoodNumber(item && item.densityGPerMl)
+    },
+    macros: {
+      kcal: Number(item && item.cal100g) || 0,
+      protein: Number(item && item.protein100g) || 0,
+      carbs: Number(item && item.carbs100g) || 0,
+      fat: Number(item && item.fat100g) || 0
+    },
+    macroBasis: '100g',
+    addedAt
+  }])[0];
+}
+
+function createCustomMealFavoriteSnapshot(meal, addedAt = new Date().toISOString()) {
+  const servingGrams = positiveFoodNumber(meal && meal.servingGrams);
+  return normalizeFavorites([{
+    id: `custom:${meal.id}`,
+    source: 'custom',
+    sourceId: meal.id,
+    name: meal.name,
+    serving: {
+      quantity: '1',
+      unit: 'unit',
+      grams: servingGrams,
+      servingGrams,
+      densityGPerMl: positiveFoodNumber(meal.densityGPerMl)
+    },
+    macros: {
+      kcal: Number(meal.perServingCal) || 0,
+      protein: Number(meal.perServingProtein) || 0,
+      carbs: Number(meal.perServingCarbs) || 0,
+      fat: Number(meal.perServingFat) || 0
+    },
+    macroBasis: 'serving',
+    ingredients: Array.isArray(meal.ingredients) ? meal.ingredients.map(ingredient => ({ ...ingredient })) : [],
+    micronutrients: meal.micronutrients || meal.micros || {},
+    addedAt
+  }])[0];
+}
+
+function createLoggedFoodFavoriteSnapshot(item) {
+  if (item && item.foodSnapshot) {
+    const snapshot = normalizeFavorites([item.foodSnapshot])[0];
+    if (snapshot) return { ...snapshot, addedAt: new Date().toISOString() };
+  }
+  const source = ['usda', 'off', 'custom'].includes(item && item.source) ? item.source : 'custom';
+  const sourceId = String(item && (item.sourceId || item.id) || getStableFoodSourceId(item));
+  const grams = positiveFoodNumber(item && item.grams);
+  return normalizeFavorites([{
+    id: `${source}:${sourceId}`,
+    source,
+    sourceId,
+    name: item && item.name || 'Food',
+    brand: item && item.brand,
+    serving: {
+      quantity: String(item && item.quantityInput || '1'),
+      unit: String(item && item.unit || 'unit'),
+      grams,
+      servingGrams: positiveFoodNumber(item && item.unitGramWeight) || grams,
+      densityGPerMl: positiveFoodNumber(item && item.densityGPerMl)
+    },
+    macros: {
+      kcal: Number(item && item.calories) || 0,
+      protein: Number(item && item.protein) || 0,
+      carbs: Number(item && item.carbs) || 0,
+      fat: Number(item && item.fat) || 0
+    },
+    macroBasis: 'entry',
+    addedAt: new Date().toISOString()
+  }])[0];
+}
+
+function getResolvedFavorite(favorite) {
+  if (favorite.source !== 'custom') return favorite;
+  const meal = (appData.customMeals || []).find(item => item.id === favorite.sourceId);
+  return meal ? createCustomMealFavoriteSnapshot(meal, favorite.addedAt) : favorite;
+}
+
+function getFoodMacroFactor(item, amount) {
+  if (!item || item.macroBasis === '100g' || !item.macroBasis) return amount.factor;
+  if (amount.unit === 'unit') {
+    const baseQuantity = parseFoodQuantity(item.servingQuantity) || 1;
+    return amount.quantity / baseQuantity;
+  }
+  const servingGrams = positiveFoodNumber(item.servingGrams);
+  return amount.grams / (servingGrams || 100);
+}
+
 function getRecommendedDailyWaterGoal() {
   const profile = appData.profile || {};
   const bmr = (appData.caloriePlan && appData.caloriePlan.bmr) || {};
@@ -1547,6 +1733,8 @@ function renderMealLists() {
 
     mealItems.forEach(item => {
       mealCalSum += Number(item.calories) || 0;
+      const foodFavorite = createLoggedFoodFavoriteSnapshot(item);
+      const isFavorite = foodFavorite && (appData.favorites || []).some(favorite => favorite.id === foodFavorite.id);
 
       const li = document.createElement('li');
       li.className = 'food-item';
@@ -1563,6 +1751,7 @@ function renderMealLists() {
         </div>
         <div class="food-right">
           <span class="food-cal">${Math.round(item.calories)} kcal</span>
+          <button type="button" class="food-favorite-toggle" aria-pressed="${isFavorite}" aria-label="${isFavorite ? 'Remove from' : 'Add to'} favorites">${isFavorite ? '★' : '☆'}</button>
           <button type="button" class="btn btn-xs btn-outline food-edit-btn" data-id="${item.id}" aria-label="Edit food entry">Edit</button>
           <button class="delete-btn" data-id="${item.id}" aria-label="Delete item">
             <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none">
@@ -1578,6 +1767,12 @@ function renderMealLists() {
         deleteFoodEntry(item.id);
       });
       li.querySelector('.food-edit-btn').addEventListener('click', () => editFoodEntry(item.id));
+      li.querySelector('.food-favorite-toggle').addEventListener('click', event => {
+        const favorited = toggleFoodFavorite(foodFavorite);
+        event.currentTarget.textContent = favorited ? '★' : '☆';
+        event.currentTarget.setAttribute('aria-pressed', String(favorited));
+        event.currentTarget.setAttribute('aria-label', `${favorited ? 'Remove from' : 'Add to'} favorites`);
+      });
 
       listEl.appendChild(li);
     });
@@ -1650,6 +1845,7 @@ function renderMyMealsList() {
           <span class="repeat-meta">Per Serv: ${meal.perServingCal} kcal | P: ${meal.perServingProtein}g C: ${meal.perServingCarbs}g F: ${meal.perServingFat}g</span>
         </div>
         <div style="display: flex; gap: 6px; align-items: center;">
+            <button type="button" class="food-favorite-toggle" aria-pressed="${(appData.favorites || []).some(favorite => favorite.id === `custom:${meal.id}`)}" aria-label="Toggle favorite">${(appData.favorites || []).some(favorite => favorite.id === `custom:${meal.id}`) ? '★' : '☆'}</button>
           <button class="btn btn-xs btn-primary log-meal-btn" data-id="${meal.id}">Log</button>
           <button class="delete-btn" data-id="${meal.id}" aria-label="Delete meal">
             <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none">
@@ -1663,6 +1859,12 @@ function renderMyMealsList() {
       row.querySelector('.log-meal-btn').addEventListener('click', () => {
         logCustomMeal(meal.id);
       });
+      row.querySelector('.food-favorite-toggle').addEventListener('click', event => {
+        const favorited = toggleFoodFavorite(createCustomMealFavoriteSnapshot(meal));
+        event.currentTarget.textContent = favorited ? '★' : '☆';
+        event.currentTarget.setAttribute('aria-pressed', String(favorited));
+        event.currentTarget.setAttribute('aria-label', `${favorited ? 'Remove from' : 'Add to'} favorites`);
+      });
 
       row.querySelector('.delete-btn').addEventListener('click', () => {
         deleteCustomMeal(meal.id);
@@ -1674,6 +1876,103 @@ function renderMyMealsList() {
 
   renderContainer(mainList);
   renderContainer(modalList);
+}
+
+function toggleFoodFavorite(snapshot) {
+  if (!snapshot) return false;
+  const favorites = normalizeFavorites(appData.favorites);
+  const index = favorites.findIndex(favorite => favorite.id === snapshot.id);
+  let favorited = false;
+  if (index >= 0) {
+    favorites.splice(index, 1);
+  } else {
+    favorites.push({ ...snapshot, addedAt: new Date().toISOString() });
+    favorited = true;
+  }
+  appData.favorites = normalizeFavorites(favorites);
+  saveData();
+  renderFavoritesList();
+  return favorited;
+}
+
+function getFoodSourceBadge(source) {
+  if (source === 'usda') return 'USDA';
+  if (source === 'off') return 'OFF';
+  return 'Custom';
+}
+
+function getFoodPreviewItemFromFavorite(favorite) {
+  const resolved = getResolvedFavorite(favorite);
+  const serving = resolved.serving || {};
+  return {
+    name: resolved.name,
+    brand: resolved.brand || '',
+    subtitle: resolved.brand || getFoodSourceBadge(resolved.source),
+    source: resolved.source,
+    sourceId: resolved.sourceId,
+    sourceLabel: getFoodSourceBadge(resolved.source),
+    sourceBadge: getFoodSourceBadge(resolved.source),
+    cal100g: resolved.macros.kcal,
+    protein100g: resolved.macros.protein,
+    carbs100g: resolved.macros.carbs,
+    fat100g: resolved.macros.fat,
+    servingGrams: serving.servingGrams || serving.grams || null,
+    densityGPerMl: serving.densityGPerMl || null,
+    macroBasis: resolved.macroBasis,
+    servingQuantity: serving.quantity || '1',
+    servingUnit: serving.unit || 'unit',
+    foodSnapshot: resolved,
+    favoriteId: resolved.id
+  };
+}
+
+function openFavoriteFoodPreview(favorite) {
+  selectedSearchItem = getFoodPreviewItemFromFavorite(favorite);
+  switchModalTab('search-tab');
+  document.getElementById('preview-item-title').textContent = selectedSearchItem.name;
+  document.getElementById('preview-item-source-badge').textContent = selectedSearchItem.sourceBadge;
+  setFoodPreviewDefaults('preview-item', selectedSearchItem);
+  document.getElementById('search-item-preview').classList.remove('hidden');
+  updateSearchPreviewCalculations();
+}
+
+function renderFavoritesList() {
+  const container = document.getElementById('favorites-list');
+  const favorites = normalizeFavorites(appData.favorites);
+  const resolvedFavorites = favorites.map(getResolvedFavorite);
+  if (JSON.stringify(resolvedFavorites) !== JSON.stringify(appData.favorites)) {
+    appData.favorites = resolvedFavorites;
+    saveData();
+  }
+  if (!container) return;
+  container.innerHTML = '';
+  if (resolvedFavorites.length === 0) {
+    container.innerHTML = '<p class="section-desc favorite-empty-state">No favorites yet. Tap ☆ beside a food or meal to save it here.</p>';
+    return;
+  }
+
+  resolvedFavorites.forEach(favorite => {
+    const row = document.createElement('div');
+    row.className = 'favorite-food-row';
+    const basisLabel = favorite.macroBasis === '100g'
+      ? ' / 100g'
+      : favorite.macroBasis === 'entry' ? ' / saved portion' : ' / serving';
+    row.innerHTML = `
+      <div class="favorite-food-info">
+        <div class="favorite-food-name">${escapeHtml(favorite.name)} <span class="badge favorite-source-badge">${getFoodSourceBadge(favorite.source)}</span></div>
+        <div class="favorite-food-macros">${Math.round(favorite.macros.kcal)} kcal${basisLabel} • P: ${favorite.macros.protein}g • C: ${favorite.macros.carbs}g • F: ${favorite.macros.fat}g</div>
+      </div>
+      <div class="favorite-food-actions">
+        <button type="button" class="btn btn-xs btn-primary favorite-log-btn">Add / Log</button>
+        <button type="button" class="food-favorite-toggle is-favorited" aria-pressed="true" aria-label="Remove ${escapeHtml(favorite.name)} from favorites">★</button>
+      </div>
+    `;
+    row.querySelector('.favorite-log-btn').addEventListener('click', () => openFavoriteFoodPreview(favorite));
+    row.querySelector('.food-favorite-toggle').addEventListener('click', () => {
+      toggleFoodFavorite(favorite);
+    });
+    container.appendChild(row);
+  });
 }
 
 function renderSettingsInputs() {
@@ -2375,6 +2674,7 @@ function setupBackupHandlers() {
           initializedDates: imported.initializedDates || {},
           repeats: imported.repeats || [],
           customMeals: imported.customMeals || [],
+          favorites: normalizeFavorites(imported.favorites),
           customExercises: normalizeCustomExercises(imported.customExercises),
           routines: imported.routines || [],
           workoutHistory: imported.workoutHistory || [],
@@ -2492,6 +2792,9 @@ function openAddFoodModal(mode = 'dailyLog', mealSlot = 'Snacks') {
 
   const titleEl = document.getElementById('food-modal-title');
   const myMealsTabBtn = document.querySelector('.seg-tab[data-modal-tab="mymeals-tab"]');
+  const favoritesTabBtn = document.getElementById('modal-favorites-tab');
+  const barcodeTabBtn = document.querySelector('.seg-tab[data-modal-tab="barcode-tab"]');
+  const manualTabBtn = document.querySelector('.seg-tab[data-modal-tab="manual-tab"]');
   const searchLogBtn = document.getElementById('log-search-item-btn');
   const barcodeLogBtn = document.getElementById('log-barcode-item-btn');
   const manualSubmitBtn = document.getElementById('food-form-submit-btn');
@@ -2502,9 +2805,22 @@ function openAddFoodModal(mode = 'dailyLog', mealSlot = 'Snacks') {
     if (searchLogBtn) searchLogBtn.textContent = 'Add Ingredient to Recipe';
     if (barcodeLogBtn) barcodeLogBtn.textContent = 'Add Ingredient to Recipe';
     if (manualSubmitBtn) manualSubmitBtn.textContent = 'Add Ingredient to Recipe';
+    if (favoritesTabBtn) favoritesTabBtn.classList.add('hidden');
+    if (barcodeTabBtn) barcodeTabBtn.classList.remove('hidden');
+    if (manualTabBtn) manualTabBtn.classList.remove('hidden');
+  } else if (mode === 'repeatBuilder') {
+    if (titleEl) titleEl.textContent = 'Search Food for Daily Repeat';
+    if (myMealsTabBtn) myMealsTabBtn.classList.add('hidden');
+    if (favoritesTabBtn) favoritesTabBtn.classList.add('hidden');
+    if (barcodeTabBtn) barcodeTabBtn.classList.add('hidden');
+    if (manualTabBtn) manualTabBtn.classList.add('hidden');
+    if (searchLogBtn) searchLogBtn.textContent = 'Save as Daily Repeat';
   } else {
     if (titleEl) titleEl.textContent = `Add Food to ${mealSlot}`;
     if (myMealsTabBtn) myMealsTabBtn.classList.remove('hidden');
+    if (favoritesTabBtn) favoritesTabBtn.classList.remove('hidden');
+    if (barcodeTabBtn) barcodeTabBtn.classList.remove('hidden');
+    if (manualTabBtn) manualTabBtn.classList.remove('hidden');
     if (searchLogBtn) searchLogBtn.textContent = 'Log to Selected Meal';
     if (barcodeLogBtn) barcodeLogBtn.textContent = 'Log to Selected Meal';
     if (manualSubmitBtn) manualSubmitBtn.textContent = 'Add Entry';
@@ -2517,6 +2833,7 @@ function openAddFoodModal(mode = 'dailyLog', mealSlot = 'Snacks') {
   selectedSearchItem = null;
   selectedBarcodeItem = null;
   switchModalTab('search-tab');
+  renderFavoritesList();
   document.getElementById('add-food-modal').classList.remove('hidden');
 }
 
@@ -2630,7 +2947,45 @@ function setupModals() {
   // Open Add Repeat Modal
   document.getElementById('open-add-repeat-modal-btn').addEventListener('click', () => {
     repeatForm.reset();
+    selectedRepeatFoodSnapshot = null;
+    document.getElementById('repeat-source-status').textContent =
+      'Search results and favorites are saved as offline snapshots.';
+    renderRepeatFoodSourceOptions();
     addRepeatModal.classList.remove('hidden');
+  });
+
+  document.getElementById('repeat-use-source-btn').addEventListener('click', () => {
+    const sourceValue = document.getElementById('repeat-source-select').value;
+    if (!sourceValue) {
+      showToast('Choose a custom meal or favorite first.');
+      return;
+    }
+    let snapshot = null;
+    if (sourceValue.startsWith('favorite:')) {
+      const favoriteId = sourceValue.slice('favorite:'.length);
+      const favorite = normalizeFavorites(appData.favorites).find(item => item.id === favoriteId);
+      if (favorite) snapshot = getResolvedFavorite(favorite);
+    } else if (sourceValue.startsWith('custom-meal:')) {
+      const mealId = sourceValue.slice('custom-meal:'.length);
+      const meal = (appData.customMeals || []).find(item => item.id === mealId);
+      if (meal) snapshot = createCustomMealFavoriteSnapshot(meal);
+    }
+    if (!snapshot) {
+      showToast('That saved food is no longer available.');
+      renderRepeatFoodSourceOptions();
+      return;
+    }
+    populateRepeatFormFromFavorite(snapshot);
+  });
+
+  document.getElementById('repeat-search-source-btn').addEventListener('click', () => {
+    openAddFoodModal('repeatBuilder', document.getElementById('repeat-meal-slot').value || 'Snacks');
+  });
+
+  ['repeat-quantity', 'repeat-unit', 'repeat-serving-grams', 'repeat-density'].forEach(id => {
+    const input = document.getElementById(id);
+    input.addEventListener('input', updateRepeatSourceMacros);
+    input.addEventListener('change', updateRepeatSourceMacros);
   });
 
   // Close Repeat Modal
@@ -2677,16 +3032,123 @@ function setupModals() {
       quantityInput,
       unit,
       unitGramWeight,
-      densityGPerMl
+      densityGPerMl,
+      ...(selectedRepeatFoodSnapshot ? {
+        source: selectedRepeatFoodSnapshot.source,
+        sourceId: selectedRepeatFoodSnapshot.sourceId,
+        foodSnapshot: selectedRepeatFoodSnapshot
+      } : {})
     };
 
     if (!appData.repeats) appData.repeats = [];
     appData.repeats.push(newRepeat);
+    selectedRepeatFoodSnapshot = null;
     saveData();
     renderAll();
     addRepeatModal.classList.add('hidden');
     showToast(`Added repeat template for ${name}`);
   });
+}
+
+function renderRepeatFoodSourceOptions() {
+  const select = document.getElementById('repeat-source-select');
+  if (!select) return;
+  const previousValue = select.value;
+  select.innerHTML = '<option value="">Choose a custom meal or favorite...</option>';
+
+  const customMeals = Array.isArray(appData.customMeals) ? appData.customMeals : [];
+  if (customMeals.length) {
+    const group = document.createElement('optgroup');
+    group.label = 'Custom Meals';
+    customMeals.forEach(meal => {
+      const option = document.createElement('option');
+      option.value = `custom-meal:${meal.id}`;
+      option.textContent = `${meal.name} • ${Math.round(Number(meal.perServingCal) || 0)} kcal`;
+      group.appendChild(option);
+    });
+    select.appendChild(group);
+  }
+
+  const favorites = normalizeFavorites(appData.favorites);
+  if (favorites.length) {
+    const group = document.createElement('optgroup');
+    group.label = 'Favorites';
+    favorites.forEach(favorite => {
+      const resolved = getResolvedFavorite(favorite);
+      const option = document.createElement('option');
+      option.value = `favorite:${favorite.id}`;
+      option.textContent = `${getFoodSourceBadge(resolved.source)} • ${resolved.name} • ${Math.round(resolved.macros.kcal)} kcal`;
+      group.appendChild(option);
+    });
+    select.appendChild(group);
+  }
+  if (Array.from(select.options).some(option => option.value === previousValue)) {
+    select.value = previousValue;
+  }
+}
+
+function populateRepeatFormFromFavorite(snapshot) {
+  const item = getFoodPreviewItemFromFavorite(snapshot);
+  selectedRepeatFoodSnapshot = snapshot;
+  document.getElementById('repeat-name').value = item.name;
+  document.getElementById('repeat-quantity').value = item.servingQuantity || '1';
+  const unitSelect = document.getElementById('repeat-unit');
+  unitSelect.value = Array.from(unitSelect.options).some(option => option.value === item.servingUnit)
+    ? item.servingUnit
+    : 'unit';
+  document.getElementById('repeat-serving-grams').value = positiveFoodNumber(item.servingGrams) || '';
+  document.getElementById('repeat-density').value = positiveFoodNumber(item.densityGPerMl) || '';
+  document.getElementById('repeat-grams').value = '';
+  document.getElementById('repeat-source-status').textContent =
+    `${getFoodSourceBadge(snapshot.source)} snapshot selected. You can adjust the amount before saving.`;
+  updateRepeatSourceMacros();
+}
+
+function updateRepeatSourceMacros() {
+  if (!selectedRepeatFoodSnapshot) return;
+  const item = getFoodPreviewItemFromFavorite(selectedRepeatFoodSnapshot);
+  const quantityInput = document.getElementById('repeat-quantity').value.trim();
+  const unit = document.getElementById('repeat-unit').value;
+  const unitGramWeight = positiveFoodNumber(document.getElementById('repeat-serving-grams').value) ||
+    item.servingGrams || null;
+  const densityRaw = document.getElementById('repeat-density').value.trim();
+  const densityGPerMl = densityRaw ? positiveFoodNumber(densityRaw) : item.densityGPerMl || null;
+  const amount = calculateFoodAmount(quantityInput, unit, unitGramWeight, densityGPerMl);
+  if (!amount) return;
+  const factor = getFoodMacroFactor(item, { ...amount, unit, quantityInput });
+  document.getElementById('repeat-calories').value = Math.round(item.cal100g * factor);
+  document.getElementById('repeat-protein').value = (item.protein100g * factor).toFixed(1);
+  document.getElementById('repeat-carbs').value = (item.carbs100g * factor).toFixed(1);
+  document.getElementById('repeat-fat').value = (item.fat100g * factor).toFixed(1);
+}
+
+function saveRepeatTemplateFromSearch(item, amount, macros) {
+  const snapshot = item.foodSnapshot || createFoodFavoriteSnapshot(item);
+  appData.repeats = Array.isArray(appData.repeats) ? appData.repeats : [];
+  appData.repeats.push({
+    id: 'rep_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+    name: item.name,
+    mealSlot: document.getElementById('food-meal-slot').value || 'Snacks',
+    calories: macros.calories,
+    grams: amount.grams,
+    gramsOverride: false,
+    protein: macros.protein,
+    carbs: macros.carbs,
+    fat: macros.fat,
+    quantityInput: amount.quantityInput,
+    unit: amount.unit,
+    unitGramWeight: amount.unitGramWeight,
+    densityGPerMl: amount.densityGPerMl,
+    source: snapshot.source,
+    sourceId: snapshot.sourceId,
+    foodSnapshot: snapshot
+  });
+  saveData();
+  renderAll();
+  document.getElementById('add-food-modal').classList.add('hidden');
+  document.getElementById('add-repeat-modal').classList.add('hidden');
+  selectedRepeatFoodSnapshot = null;
+  showToast(`Added repeat template for ${item.name}`);
 }
 
 // --- Segmented Modal Tabs Navigation ---
@@ -2785,19 +3247,25 @@ function setupFoodSearch() {
     const unitGramWeight = positiveFoodNumber(previewServingGramsInput.value) || selectedSearchItem.servingGrams || null;
     const densityRaw = previewDensityInput.value.trim();
     const densityGPerMl = densityRaw ? positiveFoodNumber(densityRaw) : selectedSearchItem.densityGPerMl || null;
-    const amount = calculateFoodAmount(quantityInput, unit, unitGramWeight, densityGPerMl);
-    if (!amount) {
+    const calculatedAmount = calculateFoodAmount(quantityInput, unit, unitGramWeight, densityGPerMl);
+    if (!calculatedAmount) {
       showToast('Enter a valid quantity (decimal, fraction, or mixed fraction).');
       return;
     }
+    const amount = { ...calculatedAmount, quantityInput, unit, unitGramWeight, densityGPerMl };
     const grams = amount.grams;
-    const factor = amount.factor;
+    const factor = getFoodMacroFactor(selectedSearchItem, amount);
 
     const cal = Math.round(selectedSearchItem.cal100g * factor);
     const p = Math.round(selectedSearchItem.protein100g * factor * 10) / 10;
     const c = Math.round(selectedSearchItem.carbs100g * factor * 10) / 10;
     const f = Math.round(selectedSearchItem.fat100g * factor * 10) / 10;
     const displayName = `${selectedSearchItem.name} (${selectedSearchItem.sourceBadge})`;
+
+    if (addFoodModalMode === 'repeatBuilder') {
+      saveRepeatTemplateFromSearch(selectedSearchItem, amount, { calories: cal, protein: p, carbs: c, fat: f });
+      return;
+    }
 
     if (addFoodModalMode === 'mealBuilder') {
       currentMealIngredients.push({
@@ -2812,7 +3280,10 @@ function setupFoodSearch() {
         quantityInput,
         unit,
         unitGramWeight,
-        densityGPerMl
+        densityGPerMl,
+        source: selectedSearchItem.source,
+        sourceId: selectedSearchItem.sourceId,
+        foodSnapshot: selectedSearchItem.foodSnapshot || createFoodFavoriteSnapshot(selectedSearchItem)
       });
       renderBuilderIngredientsList();
       document.getElementById('add-food-modal').classList.add('hidden');
@@ -2837,6 +3308,9 @@ function setupFoodSearch() {
         unit,
         unitGramWeight,
         densityGPerMl,
+        source: selectedSearchItem.source,
+        sourceId: selectedSearchItem.sourceId,
+        foodSnapshot: selectedSearchItem.foodSnapshot || createFoodFavoriteSnapshot(selectedSearchItem),
         isRepeat: false
       });
 
@@ -2875,12 +3349,23 @@ function renderFoodSearchResults(items) {
   items.forEach(item => {
     const itemEl = document.createElement('div');
     itemEl.className = 'api-result-item';
+    const favoriteSnapshot = createFoodFavoriteSnapshot(item);
+    const isFavorite = (appData.favorites || []).some(favorite => favorite.id === favoriteSnapshot.id);
     itemEl.innerHTML = `
       <div class="api-item-info">
         <span class="api-item-title">${escapeHtml(item.name)} <span class="badge" style="background:#2563eb; color:white;">${escapeHtml(item.sourceBadge || item.sourceLabel)}</span></span>
         <span class="api-item-sub">${escapeHtml(item.subtitle || item.sourceLabel)} • ${Math.round(item.cal100g)} kcal / 100g</span>
       </div>
+      <button type="button" class="food-favorite-toggle" aria-pressed="${isFavorite}" aria-label="${isFavorite ? 'Remove from' : 'Add to'} favorites">${isFavorite ? '★' : '☆'}</button>
     `;
+
+    itemEl.querySelector('.food-favorite-toggle').addEventListener('click', event => {
+      event.stopPropagation();
+      const favorited = toggleFoodFavorite(favoriteSnapshot);
+      event.currentTarget.textContent = favorited ? '★' : '☆';
+      event.currentTarget.setAttribute('aria-pressed', String(favorited));
+      event.currentTarget.setAttribute('aria-label', `${favorited ? 'Remove from' : 'Add to'} favorites`);
+    });
 
     itemEl.addEventListener('click', () => {
       document.querySelectorAll('.api-result-item').forEach(result => result.classList.remove('selected'));
@@ -2898,8 +3383,13 @@ function renderFoodSearchResults(items) {
 }
 
 function setFoodPreviewDefaults(prefix, item) {
-  document.getElementById(`${prefix}-quantity`).value = '100';
-  document.getElementById(`${prefix}-unit`).value = 'g';
+  const quantityInput = document.getElementById(`${prefix}-quantity`);
+  const unitInput = document.getElementById(`${prefix}-unit`);
+  quantityInput.value = item.servingQuantity || '100';
+  const servingUnit = item.servingUnit || 'g';
+  unitInput.value = Array.from(unitInput.options).some(option => option.value === servingUnit)
+    ? servingUnit
+    : 'g';
   document.getElementById(`${prefix}-serving-grams`).value = positiveFoodNumber(item.servingGrams) || '';
   document.getElementById(`${prefix}-density`).value = positiveFoodNumber(item.densityGPerMl) || '';
 }
@@ -2970,6 +3460,8 @@ async function searchOFFNormalizedFoods(query) {
 
     return {
       name,
+      brand,
+      sourceId: prod.code || prod.id,
       subtitle: brand,
       cal100g,
       protein100g,
@@ -3016,6 +3508,8 @@ async function searchUSDANormalizedFoods(query) {
 
     return {
       name,
+      brand: food.brandOwner || food.brandName || '',
+      sourceId: food.fdcId || food.id,
       subtitle: category,
       cal100g,
       protein100g,
@@ -3037,7 +3531,7 @@ function updateSearchPreviewCalculations() {
     document.getElementById('preview-fat').textContent = 'Fat: --';
     return;
   }
-  const factor = amount.factor;
+  const factor = getFoodMacroFactor(selectedSearchItem, amount);
 
   const cal = Math.round(selectedSearchItem.cal100g * factor);
   const p = (selectedSearchItem.protein100g * factor).toFixed(1);
@@ -3137,6 +3631,9 @@ function setupBarcodeScanner() {
         unit,
         unitGramWeight,
         densityGPerMl,
+        source: selectedBarcodeItem.source,
+        sourceId: selectedBarcodeItem.sourceId,
+        foodSnapshot: createFoodFavoriteSnapshot(selectedBarcodeItem),
         isRepeat: false
       });
 
@@ -3246,6 +3743,11 @@ async function lookupBarcode(barcode) {
 
     selectedBarcodeItem = {
       name: `${name} (${brand})`,
+      brand,
+      source: 'off',
+      sourceId: barcode,
+      sourceBadge: 'OFF',
+      subtitle: brand,
       cal100g,
       protein100g,
       carbs100g,
@@ -3362,7 +3864,10 @@ function setupCustomMealBuilder() {
       quantityInput,
       unit,
       unitGramWeight,
-      densityGPerMl
+      densityGPerMl,
+      source: 'custom',
+      sourceId: meal.id,
+      foodSnapshot: createCustomMealFavoriteSnapshot(meal)
     });
 
     saveData();

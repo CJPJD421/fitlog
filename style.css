@@ -1530,6 +1530,79 @@ body {
   font-size: 0.68rem;
 }
 
+.food-favorite-toggle {
+  border: 0;
+  background: transparent;
+  color: #fbbf24;
+  cursor: pointer;
+  font-size: 1.25rem;
+  line-height: 1;
+  padding: 5px;
+  flex: 0 0 auto;
+}
+
+.food-favorite-toggle:hover,
+.food-favorite-toggle:focus-visible {
+  color: #fde68a;
+}
+
+.favorites-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.favorite-food-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  background: #09090b;
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+}
+
+.favorite-food-info {
+  min-width: 0;
+}
+
+.favorite-food-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.favorite-source-badge {
+  font-size: 0.65rem;
+}
+
+.favorite-food-macros {
+  color: var(--text-muted);
+  font-size: 0.73rem;
+}
+
+.favorite-food-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.favorite-empty-state {
+  font-style: italic;
+}
+
+.repeat-source-picker {
+  padding: 12px;
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  background: rgba(9, 9, 11, 0.55);
+}
+
 /* Preview Cards */
 .item-preview-card {
   background: #09090b;
