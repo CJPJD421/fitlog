@@ -756,6 +756,7 @@ function renderHomeDashboard() {
 
   const scheduleDateStr = getTodayDateStr();
   const scheduleStatus = getScheduleStatusForDate(scheduleDateStr);
+  renderCycleStreakBadges(scheduleDateStr);
   const cycleSummary = getCurrentCycleWorkoutSummary(scheduleDateStr);
   const workoutLoggedToday = (appData.workoutHistory || []).some(w => w.date === scheduleDateStr);
   const cycleTitleEl = document.getElementById('home-window-title');
@@ -937,6 +938,84 @@ function getScheduleStatusForDate(dateStr) {
     cycleStartDate: getDateStringFromUtcDay(cycleStartDay),
     cycleEndDate: getDateStringFromUtcDay(cycleStartDay + pattern.length)
   };
+}
+
+function getCycleStreakSchedules() {
+  const primarySchedule = appData.schedule;
+  const candidates = primarySchedule ? [primarySchedule] : [];
+  if (primarySchedule && Array.isArray(primarySchedule.cycles)) candidates.push(...primarySchedule.cycles);
+  if (Array.isArray(appData.cycles)) candidates.push(...appData.cycles);
+  if (Array.isArray(appData.schedules)) candidates.push(...appData.schedules);
+
+  const seen = new Set();
+  return candidates.filter(cycle => {
+    if (!cycle || typeof cycle !== 'object' || Array.isArray(cycle)) return false;
+    const pattern = cycle === primarySchedule ? getSchedulePattern() : getCycleStreakPattern(cycle);
+    if (!pattern.length) return false;
+    const signature = `${cycle.name || ''}|${cycle.startDate || ''}|${pattern.join(',')}`;
+    const idKey = cycle.id ? `id:${cycle.id}` : '';
+    if (seen.has(signature) || (idKey && seen.has(idKey))) return false;
+    seen.add(signature);
+    if (idKey) seen.add(idKey);
+    return true;
+  });
+}
+
+function getCycleStreakPattern(cycle) {
+  if (Array.isArray(cycle.pattern)) {
+    return cycle.pattern.filter(day => day === 'workout' || day === 'rest');
+  }
+  const daysOn = Number(cycle.daysOn);
+  const daysOff = Number(cycle.daysOff);
+  if (!Number.isSafeInteger(daysOn) || daysOn < 1 ||
+      !Number.isSafeInteger(daysOff) || daysOff < 0) return [];
+  return [...Array(daysOn).fill('workout'), ...Array(daysOff).fill('rest')];
+}
+
+function getCycleStreakCount(cycle, todayStr, completedDates) {
+  const todayDay = getUtcDayNumber(todayStr);
+  const anchorDay = Number.isFinite(getUtcDayNumber(cycle.startDate))
+    ? getUtcDayNumber(cycle.startDate)
+    : cycle === appData.schedule ? todayDay : NaN;
+  const pattern = cycle === appData.schedule ? getSchedulePattern() : getCycleStreakPattern(cycle);
+  if (!Number.isFinite(todayDay) || !Number.isFinite(anchorDay) || anchorDay > todayDay || !pattern.length) {
+    return null;
+  }
+
+  let streak = 0;
+  for (let day = todayDay; day >= anchorDay; day--) {
+    const dateStr = getDateStringFromUtcDay(day);
+    const isWorkoutDay = cycle === appData.schedule
+      ? getScheduleStatusForDate(dateStr).isWorkoutDay
+      : pattern[((day - anchorDay) % pattern.length + pattern.length) % pattern.length] === 'workout';
+    const completed = completedDates.has(dateStr);
+    if (day === todayDay && isWorkoutDay && !completed) continue;
+    if (!isWorkoutDay || completed) streak++;
+    else break;
+  }
+  return streak;
+}
+
+function renderCycleStreakBadges(todayStr = getTodayDateStr()) {
+  const container = document.getElementById('home-cycle-streaks');
+  if (!container) return;
+  const schedules = getCycleStreakSchedules();
+  const completedDates = new Set((appData.workoutHistory || [])
+    .filter(session => session && Number.isFinite(getUtcDayNumber(session.date)))
+    .map(session => session.date));
+  const colors = ['#ef4444', '#3b82f6', '#a855f7', '#f59e0b', '#06b6d4', '#10b981'];
+  const badges = schedules.map((cycle, index) => {
+    const streak = getCycleStreakCount(cycle, todayStr, completedDates);
+    if (streak === null) return '';
+    const name = typeof cycle.name === 'string' && cycle.name.trim()
+      ? cycle.name.trim()
+      : `Cycle ${index + 1}`;
+    const color = colors[index % colors.length];
+    return `<span class="cycle-streak-badge" style="--cycle-streak-color:${color}" title="${escapeHtml(name)} streak"
+      aria-label="${escapeHtml(name)} streak: ${streak} days"><span aria-hidden="true">🔥</span><strong>${streak}</strong></span>`;
+  }).join('');
+  container.innerHTML = badges;
+  container.classList.toggle('hidden', !badges);
 }
 
 function getCurrentCycleWorkoutSummary(dateStr) {
