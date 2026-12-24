@@ -4354,6 +4354,41 @@ function formatWorkoutSessionOverview(session, separator) {
   return `Duration: ${session.durationStr}${hasStrengthSets ? ` ${separator} Vol: ${session.totalVolume} lbs` : ''}`;
 }
 
+function estimateWorkoutBurn(session, weightKg = weightFromLbs(getLatestKnownWeightLbs(), 'kg') || 70) {
+  let volumeLbs = 0;
+  let cardioKcal = 0;
+  (session.exercises || []).forEach(exercise => {
+    const isCardio = exercise.trackingMode === 'time_distance';
+    const name = String(exercise.name || '').toLowerCase();
+    const distanceFactor = name.includes('walk') ? 0.65
+      : name.includes('run') || name.includes('sprint') ? 1 : 0.9;
+    (exercise.sets || []).forEach(set => {
+      if (!isReportSetCompleted(set)) return;
+      if (isCardio) {
+        const distance = Number(set.distance);
+        const seconds = Number(set.timeSeconds);
+        if (Number.isFinite(distance) && distance > 0) {
+          const distanceKm = exercise.distanceUnit === 'm' ? distance / 1000 : distance;
+          cardioKcal += distanceFactor * weightKg * distanceKm;
+        } else if (Number.isFinite(seconds) && seconds > 0) {
+          cardioKcal += 6 * weightKg * seconds / 3600;
+        }
+      } else {
+        const weightLbs = Number(set.weight);
+        const reps = Number(set.reps);
+        if (Number.isFinite(weightLbs) && weightLbs > 0 && Number.isFinite(reps) && reps > 0) {
+          volumeLbs += weightLbs * reps;
+        }
+      }
+    });
+  });
+  return Math.round(volumeLbs * 0.015) + Math.round(cardioKcal);
+}
+
+function formatWorkoutBurn(kcal) {
+  return `~${formatReportNumber(kcal, 0)} kcal`;
+}
+
 function updateTimeDistanceExerciseStats(exerciseId, completedSets, unit) {
   const validSets = completedSets.filter(set =>
     Number(set.distance) > 0 && Number(set.timeSeconds) > 0
@@ -6727,6 +6762,7 @@ function calculateProgressReport(report) {
     ? Math.round((completedScheduledSessions / scheduledSessions) * 100)
     : 0;
   const workoutDates = new Set(sessions.map(session => session.date));
+  const workoutBurn = sessions.reduce((total, session) => total + estimateWorkoutBurn(session), 0);
 
   const routineTypeCounts = { strength: 0, cardio: 0, mixed: 0 };
   const routineTypeTimes = { strength: 0, cardio: 0, mixed: 0 };
@@ -6854,6 +6890,7 @@ function calculateProgressReport(report) {
     routineTypeCounts,
     routineTypeTimes,
     activeWorkoutSeconds,
+    workoutBurn,
     loggingDays: loggingDates.length,
     longestLoggingStreak,
     strength,
@@ -6998,6 +7035,7 @@ function renderProgressReport(report) {
       <div class="progress-report-stat-grid">
         ${renderReportStat('Scheduled sessions completed', `${stats.completedScheduledSessions} / ${stats.scheduledSessions}`, `${stats.completionPercent}% schedule completion • ${stats.sessionCount} total sessions`)}
         ${renderReportStat('Active workout time', formatReportDuration(stats.activeWorkoutSeconds))}
+        ${renderReportStat('Est. Workout Burn', formatWorkoutBurn(stats.workoutBurn), `${formatWorkoutBurn(stats.days ? stats.workoutBurn / stats.days : 0)} daily average • Estimate only; does not affect nutrition targets. Uses current weight or 70 kg if unset.`)}
         ${renderReportStat('Days logged', `${stats.loggingDays} / ${stats.days}`, `Longest logging streak: ${stats.longestLoggingStreak} days`)}
       </div>
       <div class="progress-report-list">${routineTypeBreakdown}</div>
@@ -7529,6 +7567,12 @@ function showDayLog(dateKey) {
 
   if (workoutSessions.length > 0 || hasPushPull) {
     workoutSection.innerHTML = workoutHtml;
+    if (workoutSessions.length > 0) {
+      const burnSummary = document.createElement('p');
+      burnSummary.className = 'section-desc';
+      burnSummary.textContent = `Est. Burn: ${formatWorkoutBurn(workoutSessions.reduce((total, session) => total + estimateWorkoutBurn(session), 0))} • Estimate only; does not affect nutrition targets. Uses current weight or 70 kg if unset.`;
+      workoutSection.appendChild(burnSummary);
+    }
     if (hasPushPull) {
       const pushPullCard = document.createElement('div');
       pushPullCard.className = 'card push-pull-calendar-summary';
@@ -7568,6 +7612,7 @@ function showDayLog(dateKey) {
           <div>
             <h5 style="font-size: 0.95rem; font-weight: 700;">${escapeHtml(sess.routineName)} ${getRoutineTypeBadgeHtml(routineType)}</h5>
             <span class="section-desc">${formatWorkoutSessionOverview(sess, '|')}</span>
+            <div class="section-desc">Est. Burn: ${formatWorkoutBurn(estimateWorkoutBurn(sess))}</div>
           </div>
           <button class="delete-btn delete-sess-btn" data-id="${sess.id}" title="Delete session">
             <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none">
@@ -7736,6 +7781,7 @@ function renderRecentWorkoutsList() {
       <div class="food-details">
         <span class="food-main">${escapeHtml(sess.routineName)} ${getRoutineTypeBadgeHtml(routineType)} <span class="food-grams">(${sess.date})</span></span>
         <span class="food-sub">${formatWorkoutSessionOverview(sess, '•')}</span>
+        <span class="food-sub" title="Estimate only; does not affect nutrition targets. Uses current weight or 70 kg if unset.">Est. Burn: ${formatWorkoutBurn(estimateWorkoutBurn(sess))}</span>
         ${timeDistanceSummaries.length ? `<span class="food-sub">${timeDistanceSummaries.join('<br>')}</span>` : ''}
       </div>
       <button class="delete-btn delete-sess-btn" data-id="${sess.id}" aria-label="Delete session">
