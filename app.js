@@ -99,6 +99,9 @@ let currentEditingIngredientIndex = null;
 let currentEditingFoodEntryId = null;
 let currentCustomMealToLog = null;
 let selectedRepeatFoodSnapshot = null;
+const usdaMicrosCache = new Map();
+const pendingMicrosBackfills = new WeakMap();
+let usdaMicrosCacheApiKey = null;
 
 function createFoodSearchSource(id, label, badgeLabel, search) {
   return {
@@ -602,6 +605,7 @@ function checkAndInitializeDateRepeats(dateStr) {
           carbs: Number(rep.carbs) || 0,
           fat: Number(rep.fat) || 0,
           micros: normalizeMicros(rep.micros),
+          ...(rep.microsSource ? { microsSource: rep.microsSource } : {}),
           grams: Number(rep.grams) || 0,
           gramsOverride: Boolean(rep.gramsOverride),
           quantityInput: rep.quantityInput || '',
@@ -1704,7 +1708,22 @@ function renderMicrosBreakdown(micros) {
           ${dv ? `<div class="progress-bar-bg small"><div class="progress-bar-fill cal-fill" style="width:${Math.min(100, percentage)}%"></div></div>` : ''}</div>`;
       }).join('')}
     </section>`).join('') +
-    '<p class="section-desc">U.S. Daily Values for adults and children 4+. Missing nutrient data is counted as zero; OFF packaged items only include micronutrients listed on the label.</p>';
+    '<p class="section-desc">U.S. Daily Values for adults and children 4+. Missing nutrient data is counted as zero; OFF packaged items only include micronutrients listed on the label unless supplemented by USDA.</p>';
+}
+
+function renderMicrosSourceBadge(item) {
+  const sources = new Set();
+  const collect = value => {
+    if (!value) return;
+    if (value.microsSource) sources.add(value.microsSource);
+    if (Array.isArray(value.ingredients)) value.ingredients.forEach(collect);
+  };
+  collect(item);
+  collect(item && item.foodSnapshot);
+  return [['usda_barcode', 'USDA barcode'], ['usda_estimate', 'USDA est.']]
+    .filter(([source]) => sources.has(source))
+    .map(([, label]) => `<span class="badge micros-source-badge" title="Some micronutrients were filled from USDA">${label}</span>`)
+    .join(' ');
 }
 
 function getDatesMicros(dates) {
@@ -1715,7 +1734,11 @@ function setupMicrosControls() {
   const trigger = document.getElementById('open-micros-btn');
   const modal = document.getElementById('micros-modal');
   const open = () => {
-    document.getElementById('micros-modal-content').innerHTML = renderMicrosBreakdown(getDatesMicros([currentDateStr]));
+    const sources = (appData.logs[currentDateStr] || []).filter(item => renderMicrosSourceBadge(item));
+    document.getElementById('micros-modal-content').innerHTML =
+      (sources.length ? `<p class="section-desc">Micronutrient sources: ${sources.map(item =>
+        `${escapeHtml(item.name)} ${renderMicrosSourceBadge(item)}`).join(', ')}</p>` : '') +
+      renderMicrosBreakdown(getDatesMicros([currentDateStr]));
     modal.classList.remove('hidden');
     document.getElementById('close-micros-btn').focus();
   };
@@ -1846,6 +1869,8 @@ function createFoodFavoriteSnapshot(item, addedAt = new Date().toISOString()) {
     },
     macroBasis: '100g',
     micros: normalizeMicros(item && item.micros),
+    ...(item && item.microsSource ? { microsSource: item.microsSource } : {}),
+    ...(item && item.usdaLookupName ? { usdaLookupName: item.usdaLookupName } : {}),
     addedAt
   }])[0];
 }
@@ -2102,6 +2127,7 @@ function renderMealLists() {
         <div class="food-details">
           <div class="food-main">
             <span>${escapeHtml(foodDisplayName(item))}</span>
+            ${renderMicrosSourceBadge(item)}
           </div>
           <div class="food-sub">
             <span>P: ${item.protein}g</span>
@@ -2286,6 +2312,8 @@ function getFoodPreviewItemFromFavorite(favorite) {
     densityGPerMl: serving.densityGPerMl || null,
     macroBasis: resolved.macroBasis,
     micros: normalizeMicros(resolved.micros),
+    microsSource: resolved.microsSource,
+    usdaLookupName: resolved.usdaLookupName,
     servingQuantity: serving.quantity || '1',
     servingUnit: serving.unit || 'unit',
     foodSnapshot: resolved,
@@ -2301,6 +2329,7 @@ function openFavoriteFoodPreview(favorite) {
   setFoodPreviewDefaults('preview-item', selectedSearchItem);
   document.getElementById('search-item-preview').classList.remove('hidden');
   updateSearchPreviewCalculations();
+  startOffMicrosBackfill(selectedSearchItem, 'preview-item', () => selectedSearchItem);
 }
 
 function renderFavoritesList() {
@@ -3539,6 +3568,7 @@ function saveRepeatTemplateFromSearch(item, amount, macros) {
     carbs: macros.carbs,
     fat: macros.fat,
     micros: scaleMicros(item.micros, getFoodMacroFactor(item, amount)),
+    ...(item.microsSource ? { microsSource: item.microsSource } : {}),
     quantityInput: amount.quantityInput,
     unit: amount.unit,
     unitGramWeight: amount.unitGramWeight,
@@ -3644,8 +3674,18 @@ function setupFoodSearch() {
     input.addEventListener('change', updateSearchPreviewCalculations);
   });
 
-  logSearchBtn.addEventListener('click', () => {
+  logSearchBtn.addEventListener('click', async () => {
     if (!selectedSearchItem) return;
+    const item = selectedSearchItem;
+    const mode = addFoodModalMode;
+    const date = currentDateStr;
+    const pending = pendingMicrosBackfills.get(item);
+    if (pending) {
+      logSearchBtn.disabled = true;
+      try { await pending; } finally { logSearchBtn.disabled = false; }
+      if (selectedSearchItem !== item || addFoodModalMode !== mode || currentDateStr !== date ||
+          document.getElementById('add-food-modal').classList.contains('hidden')) return;
+    }
     const quantityInput = previewQuantityInput.value.trim();
     const unit = previewUnitInput.value;
     const unitGramWeight = positiveFoodNumber(previewServingGramsInput.value) || selectedSearchItem.servingGrams || null;
@@ -3682,6 +3722,7 @@ function setupFoodSearch() {
         carbs: c,
         fat: f,
         micros: scaleMicros(selectedSearchItem.micros, factor),
+        ...(selectedSearchItem.microsSource ? { microsSource: selectedSearchItem.microsSource } : {}),
         quantityInput,
         unit,
         unitGramWeight,
@@ -3710,6 +3751,7 @@ function setupFoodSearch() {
         carbs: c,
         fat: f,
         micros: scaleMicros(selectedSearchItem.micros, factor),
+        ...(selectedSearchItem.microsSource ? { microsSource: selectedSearchItem.microsSource } : {}),
         quantityInput,
         unit,
         unitGramWeight,
@@ -3767,7 +3809,9 @@ function renderFoodSearchResults(items) {
 
     itemEl.querySelector('.food-favorite-toggle').addEventListener('click', event => {
       event.stopPropagation();
-      const favorited = toggleFoodFavorite(favoriteSnapshot);
+      const snapshot = itemEl.classList.contains('selected') && selectedSearchItem
+        ? createFoodFavoriteSnapshot(selectedSearchItem) : favoriteSnapshot;
+      const favorited = toggleFoodFavorite(snapshot);
       event.currentTarget.textContent = favorited ? '★' : '☆';
       event.currentTarget.setAttribute('aria-pressed', String(favorited));
       event.currentTarget.setAttribute('aria-label', `${favorited ? 'Remove from' : 'Add to'} favorites`);
@@ -3782,6 +3826,7 @@ function renderFoodSearchResults(items) {
       setFoodPreviewDefaults('preview-item', selectedSearchItem);
       document.getElementById('search-item-preview').classList.remove('hidden');
       updateSearchPreviewCalculations();
+      startOffMicrosBackfill(selectedSearchItem, 'preview-item', () => selectedSearchItem);
     });
 
     searchResultsList.appendChild(itemEl);
@@ -3880,14 +3925,14 @@ async function searchOFFNormalizedFoods(query) {
   });
 }
 
-async function searchUSDANormalizedFoods(query) {
+async function searchUSDANormalizedFoods(query, options = {}) {
   const apiKey = appData.settings.usdaApiKey || 'DEMO_KEY';
-  const url = `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${encodeURIComponent(apiKey)}&query=${encodeURIComponent(query)}&pageSize=15`;
+  const url = `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${encodeURIComponent(apiKey)}&query=${encodeURIComponent(query)}&pageSize=${options.pageSize || 15}${options.dataType ? `&dataType=${encodeURIComponent(options.dataType)}` : ''}`;
   const data = await fetchFoodSearchJson(url);
   if (data && data.error) throw new Error(data.error.message || 'USDA search failed');
   if (!data || !Array.isArray(data.foods)) throw new Error('Invalid response from USDA');
 
-  return data.foods.slice(0, 15).map(food => {
+  return data.foods.slice(0, options.pageSize || 15).map(food => {
     const name = food.description || 'USDA Food Item';
     const category = food.foodCategory || food.brandOwner || 'Whole Food';
 
@@ -3917,6 +3962,7 @@ async function searchUSDANormalizedFoods(query) {
       name,
       brand: food.brandOwner || food.brandName || '',
       sourceId: food.fdcId || food.id,
+      gtinUpc: food.gtinUpc,
       subtitle: category,
       cal100g,
       protein100g,
@@ -3927,6 +3973,82 @@ async function searchUSDANormalizedFoods(query) {
       densityGPerMl: null
     };
   });
+}
+
+function cleanUsdaLookupName(name) {
+  return String(name || '').replace(/\b(?:\d+\s*[x×]\s*)?\d+(?:[.,]\d+)?\s*(?:fl\s*oz|kg|mg|ml|g|l|oz|lbs?)\b/gi, ' ')
+    .replace(/\s+/g, ' ').trim();
+}
+
+function isReasonableUsdaMatch(name, candidate) {
+  const tokens = value => String(value).toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .match(/[a-z0-9]+/g)?.filter(word => word.length > 1 && !['the', 'and', 'with', 'of'].includes(word)) || [];
+  const expected = [...new Set(tokens(name))];
+  const actual = [...new Set(tokens(candidate))];
+  if (!expected.length || !actual.length) return false;
+  const shared = expected.filter(word => actual.includes(word)).length;
+  if (expected.length === 1) return actual.length === 1 && shared === 1;
+  return shared >= 2 && shared / expected.length >= 0.8 && shared / actual.length >= 0.5;
+}
+
+async function lookupUsdaMicros(item) {
+  const apiKey = appData.settings.usdaApiKey || 'DEMO_KEY';
+  if (usdaMicrosCacheApiKey !== apiKey) {
+    usdaMicrosCache.clear();
+    usdaMicrosCacheApiKey = apiKey;
+  }
+  const barcode = String(item.code || item.sourceId || '').trim();
+  const name = cleanUsdaLookupName(item.usdaLookupName || item.name);
+  const key = /^\d{8,14}$/.test(barcode) ? `barcode:${barcode}` : `name:${name.toLowerCase()}`;
+  if (!usdaMicrosCache.has(key)) {
+    const lookup = (async () => {
+      if (/^\d{8,14}$/.test(barcode)) {
+        const branded = await searchUSDANormalizedFoods(barcode, { dataType: 'Branded', pageSize: 25 });
+        const exact = branded.find(food => String(food.gtinUpc || '') === barcode);
+        if (exact) return { micros: exact.micros, source: 'usda_barcode' };
+      }
+      if (!name) return null;
+      const results = await searchUSDANormalizedFoods(name, { dataType: 'Foundation,SR Legacy', pageSize: 1 });
+      return results[0] && isReasonableUsdaMatch(name, results[0].name)
+        ? { micros: results[0].micros, source: 'usda_estimate' } : null;
+    })().catch(error => {
+      console.warn('USDA micronutrient lookup failed:', error);
+      return null;
+    });
+    usdaMicrosCache.set(key, lookup);
+  }
+  return usdaMicrosCache.get(key);
+}
+
+function startOffMicrosBackfill(item, prefix, getSelected) {
+  const badge = document.getElementById(`${prefix}-micros-source`);
+  if (badge) badge.innerHTML = renderMicrosSourceBadge(item);
+  if (!item || item.source !== 'off') return;
+  const original = normalizeMicros(item.micros);
+  if (Object.keys(MICRO_FIELDS).every(key => original[key] !== undefined)) return;
+  if (badge) badge.textContent = 'Checking USDA micros…';
+  const pending = lookupUsdaMicros(item).then(result => {
+    if (!result) return;
+    let factor = 1;
+    if (item.macroBasis && item.macroBasis !== '100g') {
+      const amount = calculateFoodAmount(item.servingQuantity || '1', item.servingUnit || 'unit',
+        item.servingGrams, item.densityGPerMl);
+      if (!amount || (item.servingUnit === 'unit' && !positiveFoodNumber(item.servingGrams))) return;
+      factor = amount.grams / 100;
+    }
+    const micros = { ...original };
+    Object.entries(scaleMicros(result.micros, factor)).forEach(([key, value]) => {
+      if (micros[key] === undefined) micros[key] = value;
+    });
+    if (Object.keys(micros).length === Object.keys(original).length) return;
+    item.micros = micros;
+    item.microsSource = item.microsSource === 'usda_estimate' ? 'usda_estimate' : result.source;
+    if (item.foodSnapshot) item.foodSnapshot = { ...item.foodSnapshot, micros, microsSource: item.microsSource };
+  }).finally(() => {
+    pendingMicrosBackfills.delete(item);
+    if (badge && getSelected() === item) badge.innerHTML = renderMicrosSourceBadge(item);
+  });
+  pendingMicrosBackfills.set(item, pending);
 }
 
 function updateSearchPreviewCalculations() {
@@ -3985,8 +4107,18 @@ function setupBarcodeScanner() {
     input.addEventListener('change', updateBarcodePreviewCalculations);
   });
 
-  logBarcodeBtn.addEventListener('click', () => {
+  logBarcodeBtn.addEventListener('click', async () => {
     if (!selectedBarcodeItem) return;
+    const item = selectedBarcodeItem;
+    const mode = addFoodModalMode;
+    const date = currentDateStr;
+    const pending = pendingMicrosBackfills.get(item);
+    if (pending) {
+      logBarcodeBtn.disabled = true;
+      try { await pending; } finally { logBarcodeBtn.disabled = false; }
+      if (selectedBarcodeItem !== item || addFoodModalMode !== mode || currentDateStr !== date ||
+          document.getElementById('add-food-modal').classList.contains('hidden')) return;
+    }
     const amount = getFoodPreviewAmount('barcode-preview', selectedBarcodeItem);
     if (!amount) {
       showToast('Enter a valid quantity (decimal, fraction, or mixed fraction).');
@@ -4010,10 +4142,14 @@ function setupBarcodeScanner() {
         carbs: c,
         fat: f,
         micros: scaleMicros(selectedBarcodeItem.micros, factor),
+        ...(selectedBarcodeItem.microsSource ? { microsSource: selectedBarcodeItem.microsSource } : {}),
         quantityInput,
         unit,
         unitGramWeight,
-        densityGPerMl
+        densityGPerMl,
+        source: selectedBarcodeItem.source,
+        sourceId: selectedBarcodeItem.sourceId,
+        foodSnapshot: createFoodFavoriteSnapshot(selectedBarcodeItem)
       });
       renderBuilderIngredientsList();
       document.getElementById('add-food-modal').classList.add('hidden');
@@ -4037,6 +4173,7 @@ function setupBarcodeScanner() {
         carbs: c,
         fat: f,
         micros: scaleMicros(selectedBarcodeItem.micros, factor),
+        ...(selectedBarcodeItem.microsSource ? { microsSource: selectedBarcodeItem.microsSource } : {}),
         quantityInput,
         unit,
         unitGramWeight,
@@ -4156,6 +4293,7 @@ async function lookupBarcode(barcode) {
       brand,
       source: 'off',
       sourceId: barcode,
+      usdaLookupName: name,
       sourceBadge: 'OFF',
       subtitle: brand,
       cal100g,
@@ -4172,6 +4310,7 @@ async function lookupBarcode(barcode) {
     statusMsg.textContent = 'Product found!';
     previewCard.classList.remove('hidden');
     updateBarcodePreviewCalculations();
+    startOffMicrosBackfill(selectedBarcodeItem, 'barcode-preview', () => selectedBarcodeItem);
   } catch (err) {
     console.error('Barcode API error:', err);
     statusMsg.textContent = 'Error connecting to barcode database.';
@@ -4499,6 +4638,7 @@ function renderBuilderIngredientsList() {
       <div class="food-details">
         <div class="food-main">
           <span>${escapeHtml(foodDisplayName(ing))}</span>
+          ${renderMicrosSourceBadge(ing)}
         </div>
         <div class="food-sub">
           <span>P: ${ing.protein}g</span>

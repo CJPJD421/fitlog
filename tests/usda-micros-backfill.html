@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>USDA micronutrient backfill tests</title></head>
+<body>
+  <pre id="results">Running...</pre>
+  <div hidden>
+    <form id="food-search-form"><input id="food-search-input"></form>
+    <div id="search-status-msg"></div><div id="search-results-list"></div>
+    <div id="search-item-preview" class="hidden"></div>
+    <span id="preview-item-title"></span><span id="preview-item-source-badge"></span><span id="preview-item-micros-source"></span>
+    <input id="preview-item-quantity"><select id="preview-item-unit"><option value="g">g</option><option value="unit">unit</option></select>
+    <input id="preview-item-serving-grams"><input id="preview-item-density">
+    <span id="preview-calculated-cal"></span><span id="preview-protein"></span><span id="preview-carbs"></span><span id="preview-fat"></span>
+    <button id="log-search-item-btn"></button><input id="food-meal-slot" value="Lunch">
+    <div id="add-food-modal"></div><div id="add-repeat-modal"></div>
+  </div>
+  <script>
+    const originalDocumentAddEventListener = document.addEventListener;
+    const originalWindowAddEventListener = window.addEventListener;
+    document.addEventListener = () => {};
+    window.addEventListener = () => {};
+  </script>
+  <script src="../app.js"></script>
+  <script>
+    document.addEventListener = originalDocumentAddEventListener;
+    window.addEventListener = originalWindowAddEventListener;
+    const results = document.getElementById('results');
+    let assertions = 0;
+    function equal(actual, expected, description) {
+      assertions++;
+      if (typeof actual === 'number' && typeof expected === 'number' && Math.abs(actual - expected) < 1e-9) return;
+      if (actual !== expected) throw new Error(`${description}: expected ${expected}, got ${actual}`);
+    }
+    async function runTests() {
+      appData = JSON.parse(JSON.stringify(defaultData));
+      const requests = [];
+      let respond;
+      fetchFoodSearchJson = async url => {
+        const query = new URL(url).searchParams;
+        requests.push({ query: query.get('query'), type: query.get('dataType'), size: query.get('pageSize') });
+        return respond(query);
+      };
+      const food = (name, code) => ({
+        name, source: 'off', sourceId: code, sourceBadge: 'OFF',
+        cal100g: 120, protein100g: 8, carbs100g: 9, fat100g: 3,
+        micros: { vitaminC: 0, fiber: 2 }
+      });
+      const nutrients = [
+        { nutrientId: 1162, value: 45, unitName: 'MG' },
+        { nutrientId: 1087, value: 120, unitName: 'MG' }
+      ];
+      respond = query => ({ foods: [{ description: 'Exact', gtinUpc: query.get('query'), foodNutrients: nutrients }] });
+      const exact = food('Plain Greek Yogurt 500g', '012345678901');
+      const same = food('Different Label', '012345678901');
+      startOffMicrosBackfill(exact, 'preview-item', () => exact);
+      startOffMicrosBackfill(same, 'preview-item', () => same);
+      await Promise.all([pendingMicrosBackfills.get(exact), pendingMicrosBackfills.get(same)]);
+      equal(requests.length, 1, 'Concurrent lookups share a barcode cache');
+      equal(requests[0].type, 'Branded', 'Barcode searches branded foods');
+      equal(exact.micros.vitaminC, 0, 'OFF zero is not overwritten');
+      equal(exact.micros.fiber, 2, 'OFF nutrients are preserved');
+      equal(exact.micros.calcium, 120, 'Exact barcode fills a missing nutrient');
+      equal(exact.microsSource, 'usda_barcode', 'Exact match labeled');
+      equal(exact.cal100g, 120, 'OFF calories preserved');
+      equal(exact.protein100g, 8, 'OFF protein preserved');
+      equal(exact.carbs100g, 9, 'OFF carbs preserved');
+      equal(exact.fat100g, 3, 'OFF fat preserved');
+      const favorite = createFoodFavoriteSnapshot(exact);
+      equal(favorite.microsSource, 'usda_barcode', 'Favorite keeps source metadata');
+      equal(getFoodPreviewItemFromFavorite(favorite).micros.calcium, 120, 'Favorite retains per-100g nutrients');
+      const oldFavorite = { ...favorite, micros: { fiber: 7 }, microsSource: undefined };
+      const favoritePreview = getFoodPreviewItemFromFavorite(oldFavorite);
+      startOffMicrosBackfill(favoritePreview, 'preview-item', () => favoritePreview);
+      await pendingMicrosBackfills.get(favoritePreview);
+      equal(favoritePreview.foodSnapshot.micros.calcium, 120, 'Favorite preview snapshot includes cached backfill');
+      equal(favoritePreview.foodSnapshot.micros.fiber, 7, 'Favorite snapshot preserves existing micros');
+      equal(oldFavorite.micros.calcium, undefined, 'Opening favorite does not mutate saved snapshot');
+      const servingFavorite = {
+        ...oldFavorite, macroBasis: 'serving',
+        serving: { quantity: '1', unit: 'unit', grams: 80, servingGrams: 80 }
+      };
+      const servingPreview = getFoodPreviewItemFromFavorite(servingFavorite);
+      startOffMicrosBackfill(servingPreview, 'preview-item', () => servingPreview);
+      await pendingMicrosBackfills.get(servingPreview);
+      equal(servingPreview.micros.calcium, 96, 'Backfill converts 100g values to a saved serving basis');
+      const twoServings = { ...calculateFoodAmount('2', 'unit', 80), unit: 'unit' };
+      equal(scaleMicros(servingPreview.micros, getFoodMacroFactor(servingPreview, twoServings)).calcium, 192, 'Saved serving scales to logged quantity');
+      const priorEstimate = { ...food('Plain Greek Yogurt', '012345678901'), microsSource: 'usda_estimate' };
+      startOffMicrosBackfill(priorEstimate, 'preview-item', () => priorEstimate);
+      await pendingMicrosBackfills.get(priorEstimate);
+      equal(priorEstimate.microsSource, 'usda_estimate', 'Existing estimates are not mislabeled as exact');
+
+      respond = query => query.get('dataType') === 'Branded'
+        ? { foods: [{ description: 'Other', gtinUpc: '999999999999', foodNutrients: nutrients }] }
+        : { foods: [{ description: 'Yogurt, Greek, plain, whole milk', foodNutrients: nutrients }] };
+      const fallback = food('Plain Greek Yogurt 500g', '012345678902');
+      startOffMicrosBackfill(fallback, 'preview-item', () => fallback);
+      await pendingMicrosBackfills.get(fallback);
+      equal(requests.length, 3, 'Non-exact barcode falls back to one name search');
+      equal(requests[2].query, 'Plain Greek Yogurt', 'Size stripped from name');
+      equal(requests[2].type, 'Foundation,SR Legacy', 'Name search uses foundation and legacy foods');
+      equal(requests[2].size, '1', 'Name search requests only the top match');
+      equal(fallback.microsSource, 'usda_estimate', 'Name match labeled as estimate');
+      equal(fallback.micros.calcium, 120, 'Name estimate fills missing nutrient');
+      equal(renderMicrosSourceBadge({ foodSnapshot: { ingredients: [fallback] } }).includes('USDA est.'), true, 'Meal ingredient source remains visible');
+
+      respond = () => ({ foods: [{ description: 'Orange juice', foodNutrients: nutrients }] });
+      const unrelated = food('Plain Greek Yogurt 750ml', '');
+      startOffMicrosBackfill(unrelated, 'preview-item', () => unrelated);
+      await pendingMicrosBackfills.get(unrelated);
+      equal(unrelated.micros.calcium, undefined, 'Unrelated top result is rejected');
+      equal(unrelated.microsSource, undefined, 'Rejected match has no source label');
+      equal(isReasonableUsdaMatch('milk', 'milk, chocolate'), false, 'Ambiguous one-word match rejected');
+      equal(cleanUsdaLookupName('Oats 1L 2 x 500 g'), 'Oats', 'Common sizes removed');
+
+      const all = food('Complete', '');
+      all.micros = Object.fromEntries(Object.keys(MICRO_FIELDS).map(key => [key, 0]));
+      const count = requests.length;
+      startOffMicrosBackfill(all, 'preview-item', () => all);
+      startOffMicrosBackfill({ ...all, source: 'usda', micros: {} }, 'preview-item', () => all);
+      equal(requests.length, count, 'Complete OFF and USDA items do not trigger requests');
+
+      respond = () => { throw new Error('offline'); };
+      const originalWarn = console.warn;
+      console.warn = () => {};
+      const failed = food('Unreachable Food', '');
+      startOffMicrosBackfill(failed, 'preview-item', () => failed);
+      await pendingMicrosBackfills.get(failed);
+      const afterFailure = requests.length;
+      startOffMicrosBackfill(failed, 'preview-item', () => failed);
+      await pendingMicrosBackfills.get(failed);
+      console.warn = originalWarn;
+      equal(requests.length, afterFailure, 'Failed lookups are cached for the session');
+      equal(failed.micros.fiber, 2, 'Failed lookup leaves OFF values unchanged');
+
+      let finish;
+      respond = () => new Promise(resolve => { finish = resolve; });
+      saveData = () => {};
+      renderAll = () => {};
+      showToast = () => {};
+      setupFoodSearch();
+      currentDateStr = '2025-01-03';
+      addFoodModalMode = 'dailyLog';
+      const selected = food('Fresh Red Apples', '012345678903');
+      renderFoodSearchResults([selected]);
+      document.querySelector('.api-result-item').click();
+      document.getElementById('preview-item-quantity').value = '150';
+      document.getElementById('log-search-item-btn').click();
+      equal(document.getElementById('log-search-item-btn').disabled, true, 'Logging waits for in-flight backfill');
+      finish({ foods: [{ description: 'Exact', gtinUpc: '012345678903', foodNutrients: nutrients }] });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      equal(appData.logs[currentDateStr][0].micros.calcium, 180, 'Logged portion scales backfilled nutrients');
+      equal(appData.logs[currentDateStr][0].calories, 180, 'Logged calories still use OFF macros');
+      equal(appData.logs[currentDateStr][0].foodSnapshot.micros.calcium, 120, 'Snapshot keeps per-100g basis');
+      equal(appData.logs[currentDateStr][0].microsSource, 'usda_barcode', 'Logged item keeps source metadata');
+      equal(document.getElementById('log-search-item-btn').disabled, false, 'Log button is restored');
+      document.getElementById('add-food-modal').classList.remove('hidden');
+      addFoodModalMode = 'mealBuilder';
+      currentMealIngredients = [];
+      renderBuilderIngredientsList = () => {};
+      renderFoodSearchResults([selected]);
+      document.querySelector('.api-result-item').click();
+      document.getElementById('preview-item-quantity').value = '50';
+      document.getElementById('log-search-item-btn').click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      equal(currentMealIngredients[0].micros.calcium, 60, 'Meal ingredient uses scaled cached backfill');
+      equal(currentMealIngredients[0].foodSnapshot.microsSource, 'usda_barcode', 'Ingredient snapshot retains provenance');
+      equal(currentMealIngredients[0].calories, 60, 'Ingredient still uses OFF calories');
+
+      document.getElementById('add-food-modal').classList.remove('hidden');
+      addFoodModalMode = 'dailyLog';
+      const cancelled = food('Another Product', '012345678904');
+      renderFoodSearchResults([cancelled]);
+      document.querySelector('.api-result-item').click();
+      document.getElementById('log-search-item-btn').click();
+      document.getElementById('add-food-modal').classList.add('hidden');
+      finish({ foods: [{ description: 'Exact', gtinUpc: '012345678904', foodNutrients: nutrients }] });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      equal(appData.logs[currentDateStr].length, 1, 'Closing the modal cancels an in-flight log');
+      equal(document.getElementById('log-search-item-btn').disabled, false, 'Cancelled log restores button');
+      results.textContent = `PASS: ${assertions} assertions`;
+      results.dataset.status = 'passed';
+    }
+    runTests().catch(error => {
+      results.textContent = `FAIL: ${error.stack || error.message}`;
+      results.dataset.status = 'failed';
+      throw error;
+    });
+  </script>
+</body>
+</html>

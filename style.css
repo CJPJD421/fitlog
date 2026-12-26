@@ -594,6 +594,11 @@ body {
   border-radius: 12px;
 }
 
+.micros-source-badge {
+  font-size: 0.7rem;
+  white-space: nowrap;
+}
+
 .micros-trigger:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 3px;
