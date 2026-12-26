@@ -163,6 +163,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   setupDateControls();
   setupMobileKeyboardScrolling();
   setupFormsAndCalculators();
+  setupMicrosControls();
   setupProfilePictureControls();
   setupRepeatsAndMyMealsSections();
   setupBackupHandlers();
@@ -600,6 +601,7 @@ function checkAndInitializeDateRepeats(dateStr) {
           protein: Number(rep.protein) || 0,
           carbs: Number(rep.carbs) || 0,
           fat: Number(rep.fat) || 0,
+          micros: normalizeMicros(rep.micros),
           grams: Number(rep.grams) || 0,
           gramsOverride: Boolean(rep.gramsOverride),
           quantityInput: rep.quantityInput || '',
@@ -1576,6 +1578,162 @@ function positiveFoodNumber(value) {
   return Number.isFinite(number) && number > 0 ? number : null;
 }
 
+// Daily Values for adults and children 4+: U.S. Nutrition Facts labeling.
+const MICRO_NUTRIENTS = {
+  General: {
+    fiber: ['Fiber', 'g', 28, '1079', 'fiber', ['fiber, total dietary']],
+    sugar: ['Total sugar', 'g', null, '2000', 'sugars', ['sugars, total including nlea', 'sugars, total']],
+    saturatedFat: ['Saturated fat', 'g', 20, '1258', 'saturated-fat', ['fatty acids, total saturated']],
+    cholesterol: ['Cholesterol', 'mg', 300, '1253', 'cholesterol', ['cholesterol']]
+  },
+  Vitamins: {
+    vitaminA: ['Vitamin A', 'mcg', 900, '1106', 'vitamin-a', ['vitamin a, rae']],
+    vitaminB1: ['Vitamin B1', 'mg', 1.2, '1165', 'vitamin-b1', ['thiamin']],
+    vitaminB2: ['Vitamin B2', 'mg', 1.3, '1166', 'vitamin-b2', ['riboflavin']],
+    vitaminB3: ['Vitamin B3', 'mg', 16, '1167', 'vitamin-pp', ['niacin']],
+    vitaminB6: ['Vitamin B6', 'mg', 1.7, '1175', 'vitamin-b6', ['vitamin b-6']],
+    folate: ['Folate', 'mcg', 400, '1177', 'vitamin-b9', ['folate, dfe']],
+    vitaminB12: ['Vitamin B12', 'mcg', 2.4, '1178', 'vitamin-b12', ['vitamin b-12']],
+    vitaminC: ['Vitamin C', 'mg', 90, '1162', 'vitamin-c', ['vitamin c, total ascorbic acid']],
+    vitaminD: ['Vitamin D', 'mcg', 20, '1114', 'vitamin-d', ['vitamin d (d2 + d3)']],
+    vitaminE: ['Vitamin E', 'mg', 15, '1109', 'vitamin-e', ['vitamin e (alpha-tocopherol)']],
+    vitaminK: ['Vitamin K', 'mcg', 120, '1185', 'vitamin-k', ['vitamin k (phylloquinone)']]
+  },
+  Minerals: {
+    sodium: ['Sodium', 'mg', 2300, '1093', 'sodium', ['sodium, na']],
+    potassium: ['Potassium', 'mg', 4700, '1092', 'potassium', ['potassium, k']],
+    calcium: ['Calcium', 'mg', 1300, '1087', 'calcium', ['calcium, ca']],
+    iron: ['Iron', 'mg', 18, '1089', 'iron', ['iron, fe']],
+    magnesium: ['Magnesium', 'mg', 420, '1090', 'magnesium', ['magnesium, mg']],
+    zinc: ['Zinc', 'mg', 11, '1095', 'zinc', ['zinc, zn']]
+  }
+};
+
+const MICRO_FIELDS = Object.assign({}, ...Object.values(MICRO_NUTRIENTS));
+const USDA_MICRO_NUMBERS = {
+  fiber: '291', sugar: '269', saturatedFat: '606', cholesterol: '601',
+  vitaminA: '320', vitaminB1: '404', vitaminB2: '405', vitaminB3: '406',
+  vitaminB6: '415', folate: '435', vitaminB12: '418', vitaminC: '401',
+  vitaminD: '328', vitaminE: '323', vitaminK: '430', sodium: '307',
+  potassium: '306', calcium: '301', iron: '303', magnesium: '304', zinc: '309'
+};
+
+function normalizeMicros(micros) {
+  const result = {};
+  if (!micros || typeof micros !== 'object' || Array.isArray(micros)) return result;
+  Object.keys(MICRO_FIELDS).forEach(key => {
+    const value = micros[key];
+    if (value !== null && value !== '' && value !== undefined && Number.isFinite(Number(value)) && Number(value) >= 0) {
+      result[key] = Number(value);
+    }
+  });
+  return result;
+}
+
+function scaleMicros(micros, factor) {
+  const result = {};
+  if (!Number.isFinite(factor) || factor < 0) return result;
+  Object.entries(normalizeMicros(micros)).forEach(([key, value]) => { result[key] = value * factor; });
+  return result;
+}
+
+function sumMicros(items) {
+  const result = {};
+  items.forEach(item => {
+    Object.entries(normalizeMicros(item && item.micros)).forEach(([key, value]) => {
+      result[key] = (result[key] || 0) + value;
+    });
+  });
+  return result;
+}
+
+function rescaleEntryMicros(item, amount, unit) {
+  if (!item) return {};
+  const original = calculateFoodAmount(
+    item.quantityInput || (item.grams ? String(item.grams) : '1'),
+    item.unit || 'g', item.unitGramWeight, item.densityGPerMl
+  );
+  if (!original) return normalizeMicros(item.micros);
+  const snapshot = item.foodSnapshot || {};
+  const serving = snapshot.serving || {};
+  const basis = { macroBasis: snapshot.macroBasis, servingQuantity: serving.quantity, servingGrams: serving.servingGrams || serving.grams };
+  const factor = getFoodMacroFactor(basis, { ...amount, unit }) /
+    getFoodMacroFactor(basis, { ...original, unit: item.unit || 'g' });
+  return scaleMicros(item.micros, factor);
+}
+
+function extractOffMicros(nutriments) {
+  const result = {};
+  Object.entries(MICRO_FIELDS).forEach(([key, info]) => {
+    const raw = nutriments[`${info[4]}_100g`];
+    if (raw === null || raw === undefined || raw === '' || !Number.isFinite(Number(raw)) || Number(raw) < 0) return;
+    result[key] = Number(raw) * (info[1] === 'g' ? 1 : info[1] === 'mg' ? 1000 : 1000000);
+  });
+  return result;
+}
+
+function extractUsdaMicros(nutrients) {
+  const result = {};
+  Object.entries(MICRO_FIELDS).forEach(([key, info]) => {
+    const nutrient = (Array.isArray(nutrients) ? nutrients : []).find(item => {
+      const id = String(item.nutrientId || (item.nutrient && item.nutrient.id) || '');
+      const number = String(item.nutrientNumber || (item.nutrient && item.nutrient.number) || '');
+      const name = String(item.nutrientName || (item.nutrient && item.nutrient.name) || '').toLowerCase().trim();
+      return id === info[3] || number === USDA_MICRO_NUMBERS[key] || info[5].includes(name);
+    });
+    if (!nutrient) return;
+    const raw = nutrient.value ?? nutrient.amount;
+    const unit = String(nutrient.unitName || (nutrient.nutrient && nutrient.nutrient.unitName) || '').toLowerCase().replace('µ', 'u').replace('μ', 'u');
+    const unitInGrams = { g: 1, mg: 0.001, ug: 0.000001, mcg: 0.000001 }[unit];
+    if (raw === null || raw === undefined || raw === '' || !Number.isFinite(Number(raw)) || Number(raw) < 0 || !unitInGrams) return;
+    const targetInGrams = { g: 1, mg: 0.001, mcg: 0.000001 }[info[1]];
+    result[key] = Number(raw) * unitInGrams / targetInGrams;
+  });
+  return result;
+}
+
+function renderMicrosBreakdown(micros) {
+  const values = normalizeMicros(micros);
+  const format = value => new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value);
+  return Object.entries(MICRO_NUTRIENTS).map(([group, nutrients]) => `
+    <section class="micros-group"><h4>${group}</h4>
+      ${Object.entries(nutrients).map(([key, [label, unit, dv]]) => {
+        const value = values[key] || 0;
+        const percentage = dv ? Math.round(value / dv * 100) : null;
+        return `<div class="micros-row"><div class="micros-label"><span>${label}</span><span>${format(value)}${dv ? ` / ${format(dv)}` : ''} ${unit} • ${dv ? `${percentage}% DV` : 'No DV'}</span></div>
+          ${dv ? `<div class="progress-bar-bg small"><div class="progress-bar-fill cal-fill" style="width:${Math.min(100, percentage)}%"></div></div>` : ''}</div>`;
+      }).join('')}
+    </section>`).join('') +
+    '<p class="section-desc">U.S. Daily Values for adults and children 4+. Missing nutrient data is counted as zero; OFF packaged items only include micronutrients listed on the label.</p>';
+}
+
+function getDatesMicros(dates) {
+  return sumMicros(dates.flatMap(date => Array.isArray(appData.logs[date]) ? appData.logs[date] : []));
+}
+
+function setupMicrosControls() {
+  const trigger = document.getElementById('open-micros-btn');
+  const modal = document.getElementById('micros-modal');
+  const open = () => {
+    document.getElementById('micros-modal-content').innerHTML = renderMicrosBreakdown(getDatesMicros([currentDateStr]));
+    modal.classList.remove('hidden');
+    document.getElementById('close-micros-btn').focus();
+  };
+  const close = () => {
+    modal.classList.add('hidden');
+    trigger.focus();
+  };
+  trigger.addEventListener('click', open);
+  trigger.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      open();
+    }
+  });
+  document.getElementById('close-micros-btn').addEventListener('click', close);
+  modal.addEventListener('keydown', event => { if (event.key === 'Escape') close(); });
+}
+
 function foodAmountLabel(item) {
   if (item.quantityInput && item.unit) {
     const unitLabel = item.unit === 'unit' ? 'unit' : item.unit;
@@ -1656,6 +1814,7 @@ function normalizeFavorites(data) {
         fat: numberOrZero(macros.fat ?? item.fat)
       },
       macroBasis,
+      micros: normalizeMicros(item.micros),
       addedAt
     });
   });
@@ -1686,6 +1845,7 @@ function createFoodFavoriteSnapshot(item, addedAt = new Date().toISOString()) {
       fat: Number(item && item.fat100g) || 0
     },
     macroBasis: '100g',
+    micros: normalizeMicros(item && item.micros),
     addedAt
   }])[0];
 }
@@ -1711,6 +1871,7 @@ function createCustomMealFavoriteSnapshot(meal, addedAt = new Date().toISOString
       fat: Number(meal.perServingFat) || 0
     },
     macroBasis: 'serving',
+    micros: scaleMicros(meal.micros, 1 / (Number(meal.servings) || 1)),
     ingredients: Array.isArray(meal.ingredients) ? meal.ingredients.map(ingredient => ({ ...ingredient })) : [],
     micronutrients: meal.micronutrients || meal.micros || {},
     addedAt
@@ -1745,6 +1906,7 @@ function createLoggedFoodFavoriteSnapshot(item) {
       fat: Number(item && item.fat) || 0
     },
     macroBasis: 'entry',
+    micros: normalizeMicros(item && item.micros),
     addedAt: new Date().toISOString()
   }])[0];
 }
@@ -2123,6 +2285,7 @@ function getFoodPreviewItemFromFavorite(favorite) {
     servingGrams: serving.servingGrams || serving.grams || null,
     densityGPerMl: serving.densityGPerMl || null,
     macroBasis: resolved.macroBasis,
+    micros: normalizeMicros(resolved.micros),
     servingQuantity: serving.quantity || '1',
     servingUnit: serving.unit || 'unit',
     foodSnapshot: resolved,
@@ -3127,6 +3290,7 @@ function setupModals() {
         protein,
         carbs,
         fat,
+        micros: rescaleEntryMicros(existingIngredient, amount, unit),
         quantityInput,
         unit,
         unitGramWeight,
@@ -3152,6 +3316,7 @@ function setupModals() {
         protein,
         carbs,
         fat,
+        micros: rescaleEntryMicros(editedFoodItem, amount, unit),
         quantityInput,
         unit,
         unitGramWeight,
@@ -3263,6 +3428,10 @@ function setupModals() {
       protein,
       carbs,
       fat,
+      micros: selectedRepeatFoodSnapshot
+        ? scaleMicros(selectedRepeatFoodSnapshot.micros, getFoodMacroFactor(
+          getFoodPreviewItemFromFavorite(selectedRepeatFoodSnapshot), { ...amount, unit }
+        )) : {},
       quantityInput,
       unit,
       unitGramWeight,
@@ -3369,6 +3538,7 @@ function saveRepeatTemplateFromSearch(item, amount, macros) {
     protein: macros.protein,
     carbs: macros.carbs,
     fat: macros.fat,
+    micros: scaleMicros(item.micros, getFoodMacroFactor(item, amount)),
     quantityInput: amount.quantityInput,
     unit: amount.unit,
     unitGramWeight: amount.unitGramWeight,
@@ -3511,6 +3681,7 @@ function setupFoodSearch() {
         protein: p,
         carbs: c,
         fat: f,
+        micros: scaleMicros(selectedSearchItem.micros, factor),
         quantityInput,
         unit,
         unitGramWeight,
@@ -3538,6 +3709,7 @@ function setupFoodSearch() {
         protein: p,
         carbs: c,
         fat: f,
+        micros: scaleMicros(selectedSearchItem.micros, factor),
         quantityInput,
         unit,
         unitGramWeight,
@@ -3701,6 +3873,7 @@ async function searchOFFNormalizedFoods(query) {
       protein100g,
       carbs100g,
       fat100g,
+      micros: extractOffMicros(nut),
       servingGrams,
       densityGPerMl
     };
@@ -3749,6 +3922,7 @@ async function searchUSDANormalizedFoods(query) {
       protein100g,
       carbs100g,
       fat100g,
+      micros: extractUsdaMicros(food.foodNutrients),
       servingGrams,
       densityGPerMl: null
     };
@@ -3835,6 +4009,7 @@ function setupBarcodeScanner() {
         protein: p,
         carbs: c,
         fat: f,
+        micros: scaleMicros(selectedBarcodeItem.micros, factor),
         quantityInput,
         unit,
         unitGramWeight,
@@ -3861,6 +4036,7 @@ function setupBarcodeScanner() {
         protein: p,
         carbs: c,
         fat: f,
+        micros: scaleMicros(selectedBarcodeItem.micros, factor),
         quantityInput,
         unit,
         unitGramWeight,
@@ -3986,6 +4162,7 @@ async function lookupBarcode(barcode) {
       protein100g,
       carbs100g,
       fat100g,
+      micros: extractOffMicros(nut),
       servingGrams,
       densityGPerMl
     };
@@ -4141,6 +4318,7 @@ function updateMealRepeatTemplates(oldMeal, meal) {
       protein: Math.round(meal.perServingProtein * factor * 10) / 10,
       carbs: Math.round(meal.perServingCarbs * factor * 10) / 10,
       fat: Math.round(meal.perServingFat * factor * 10) / 10,
+      micros: scaleMicros(snapshot.micros, factor),
       quantityInput,
       unit,
       grams: repeat.gramsOverride ? repeat.grams : amount.grams,
@@ -4210,6 +4388,7 @@ function setupCustomMealBuilder() {
       protein: Math.round(meal.perServingProtein * factor * 10) / 10,
       carbs: Math.round(meal.perServingCarbs * factor * 10) / 10,
       fat: Math.round(meal.perServingFat * factor * 10) / 10,
+      micros: scaleMicros(meal.micros, factor / (Number(meal.servings) || 1)),
       grams: amount.grams,
       gramsOverride: false,
       quantityInput,
@@ -4276,6 +4455,7 @@ function setupCustomMealBuilder() {
       servings,
       servingGrams: explicitServingGrams || (batchGrams > 0 ? batchGrams / servings : null),
       ingredients: [...currentMealIngredients],
+      micros: sumMicros(currentMealIngredients),
       batchCal: Math.round(batchCal),
       batchProtein: Math.round(batchP * 10) / 10,
       batchCarbs: Math.round(batchC * 10) / 10,
@@ -7324,6 +7504,10 @@ function renderProgressReport(report) {
         ${renderReportStat('Nutrition days logged', `${stats.loggedNutritionDays} / ${stats.days}`, `${stats.daysWithinCalorieTarget} logged days within ±150 kcal`)}
         ${renderReportStat('Average macros', stats.loggedNutritionDays ? `P ${formatReportNumber(stats.averageProtein, 0)}g • C ${formatReportNumber(stats.averageCarbs, 0)}g • F ${formatReportNumber(stats.averageFat, 0)}g` : '—', 'Per nutrition-logged day')}
       </div>
+      <details class="micros-details"><summary>Avg Daily Micronutrients</summary>
+        <p class="section-desc">Average across all ${stats.days} days in this period.</p>
+        ${renderMicrosBreakdown(scaleMicros(getDatesMicros(report.dates), stats.days ? 1 / stats.days : 0))}
+      </details>
     </section>
 
     <section class="progress-report-section">
@@ -7723,6 +7907,7 @@ function showDayLog(dateKey) {
           <span>Carbs: <strong style="color: var(--macro-carbs);">${Math.round(totalC)}g</strong> / ${appData.targets.carbs}g</span>
           <span>Fat: <strong style="color: var(--macro-fat);">${Math.round(totalF)}g</strong> / ${appData.targets.fat}g</span>
         </div>
+        <details class="micros-details"><summary>Micronutrients</summary>${renderMicrosBreakdown(getDatesMicros([dateKey]))}</details>
       </div>
       <div class="food-list">
         ${dayLogs.map(item => `

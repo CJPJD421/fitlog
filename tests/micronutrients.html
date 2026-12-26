@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Micronutrient tests</title></head>
+<body>
+  <pre id="results">Running...</pre>
+  <button id="open-micros-btn"></button>
+  <div id="micros-modal" class="hidden"><button id="close-micros-btn"></button><div id="micros-modal-content"></div></div>
+  <div id="selected-day-log" hidden><div id="selected-log-date-title"></div><div id="selected-log-content"></div></div>
+  <div id="progress-report-modal" hidden><div id="progress-report-title"></div><div id="progress-report-body"></div></div>
+  <div hidden>
+    <form id="food-search-form"><input id="food-search-input"></form>
+    <div id="search-status-msg"></div><div id="search-results-list"></div><div id="search-item-preview"></div>
+    <input id="preview-item-quantity" value="150"><select id="preview-item-unit"><option value="g">g</option></select>
+    <input id="preview-item-serving-grams"><input id="preview-item-density">
+    <button id="log-search-item-btn"></button><input id="food-meal-slot" value="Lunch">
+    <div id="add-food-modal"></div><div id="add-repeat-modal"></div>
+  </div>
+  <script>
+    const originalDocumentAddEventListener = document.addEventListener;
+    const originalWindowAddEventListener = window.addEventListener;
+    document.addEventListener = () => {};
+    window.addEventListener = () => {};
+  </script>
+  <script src="../app.js"></script>
+  <script>
+    document.addEventListener = originalDocumentAddEventListener;
+    window.addEventListener = originalWindowAddEventListener;
+    const results = document.getElementById('results');
+    let assertions = 0;
+    function equal(actual, expected, description) {
+      assertions++;
+      if (typeof actual === 'number' && typeof expected === 'number' && Math.abs(actual - expected) < 1e-9) return;
+      if (actual !== expected) throw new Error(`${description}: expected ${expected}, got ${actual}`);
+    }
+    async function runTests() {
+      appData = JSON.parse(JSON.stringify(defaultData));
+      const usda = extractUsdaMicros([
+        { nutrientId: 1079, value: 3, unitName: 'G' },
+        { nutrientNumber: '401', value: 0.045, unitName: 'G' },
+        { nutrient: { number: '320', unitName: 'UG' }, amount: 125 },
+        { nutrientName: 'Folate, DFE', value: 200, unitName: 'UG' },
+        { nutrientId: 1114, value: 400, unitName: 'IU' }
+      ]);
+      equal(usda.fiber, 3, 'USDA nutrient ID');
+      equal(usda.vitaminC, 45, 'USDA number and unit conversion');
+      equal(usda.vitaminA, 125, 'USDA nested nutrient number');
+      equal(usda.folate, 200, 'USDA nutrient name');
+      equal('vitaminD' in usda, false, 'USDA IU is not mistaken for mass');
+      const off = extractOffMicros({
+        fiber_100g: 2, sugars_100g: 5, sodium_100g: 0.25,
+        'vitamin-a_100g': 0.00015, 'vitamin-c_100g': 0.045, iron_100g: null
+      });
+      equal(off.sodium, 250, 'OFF grams to milligrams');
+      equal(off.vitaminA, 150, 'OFF grams to micrograms');
+      equal(off.vitaminC, 45, 'OFF vitamin milligrams');
+      equal('iron' in off, false, 'Missing OFF values omitted');
+      equal(scaleMicros(off, 1.5).sodium, 375, 'Portion scaling');
+      equal(Object.keys(normalizeMicros({ fiber: NaN, iron: -1, zinc: null })).length, 0, 'Invalid values omitted');
+
+      fetchFoodSearchJson = async url => url.includes('openfoodfacts')
+        ? { products: [{ code: '123', product_name: 'Package', nutriments: { sodium_100g: 0.25 } }] }
+        : { foods: [{ fdcId: 7, description: 'Food', foodNutrients: [{ nutrientNumber: '401', value: 45, unitName: 'MG' }] }] };
+      const packageFood = (await FOOD_SEARCH_SOURCES[1].search('package'))[0];
+      const usdaFood = (await FOOD_SEARCH_SOURCES[0].search('food'))[0];
+      equal(packageFood.micros.sodium, 250, 'OFF search carries micronutrients');
+      equal(usdaFood.micros.vitaminC, 45, 'USDA search carries micronutrients');
+      const favorite = createFoodFavoriteSnapshot(packageFood);
+      const preview = getFoodPreviewItemFromFavorite(favorite);
+      const amount = { ...calculateFoodAmount('150', 'g'), unit: 'g' };
+      equal(scaleMicros(preview.micros, getFoodMacroFactor(preview, amount)).sodium, 375, 'Favorite retains per-100g basis');
+      equal(rescaleEntryMicros({ micros: { sodium: 125 }, quantityInput: '50', unit: 'g', foodSnapshot: favorite }, amount, 'g').sodium, 375, 'Editing a food rescales micronutrients');
+      equal(Object.keys(normalizeFavorites([{ source: 'custom', sourceId: 'old', name: 'Old', micronutrients: { fiber: 20 } }])[0].micros).length, 0, 'Legacy favorites without micros default to zero');
+
+      currentDateStr = '2025-01-03';
+      saveData = () => {};
+      renderAll = () => {};
+      showToast = () => {};
+      renderBuilderIngredientsList = () => {};
+      setupFoodSearch();
+      selectedSearchItem = packageFood;
+      addFoodModalMode = 'dailyLog';
+      document.getElementById('log-search-item-btn').click();
+      equal(appData.logs[currentDateStr][0].micros.sodium, 375, 'Search logging saves portion micronutrients');
+      equal(appData.logs[currentDateStr][0].foodSnapshot.micros.sodium, 250, 'Logged food snapshot keeps per-100g micros');
+      addFoodModalMode = 'mealBuilder';
+      currentMealIngredients = [];
+      document.getElementById('log-search-item-btn').click();
+      equal(currentMealIngredients[0].micros.sodium, 375, 'Search ingredient stores portion micronutrients');
+      addFoodModalMode = 'repeatBuilder';
+      document.getElementById('log-search-item-btn').click();
+      equal(appData.repeats[0].micros.sodium, 375, 'Search repeat stores portion micronutrients');
+      checkAndInitializeDateRepeats('2030-01-02');
+      equal(appData.logs['2030-01-02'][0].micros.sodium, 375, 'Future daily repeat retains micronutrients');
+      appData.logs = {
+        '2025-01-03': [{ name: 'Legacy', calories: 10 }, { name: 'Food', calories: 20, micros: { vitaminC: 45, fiber: 7 } }],
+        '2025-01-04': [{ name: 'Food', calories: 20, micros: { vitaminC: 18 } }],
+        '2025-02-01': [{ micros: { vitaminC: 900 } }]
+      };
+      const before = JSON.stringify(appData.logs);
+      setupMicrosControls();
+      document.getElementById('open-micros-btn').click();
+      equal(document.getElementById('micros-modal').classList.contains('hidden'), false, 'Nutrition breakdown opens');
+      equal(document.getElementById('micros-modal-content').textContent.includes('45 / 90 mg • 50% DV'), true, 'Daily total and percent displayed');
+      document.getElementById('close-micros-btn').click();
+      equal(document.getElementById('micros-modal').classList.contains('hidden'), true, 'Nutrition breakdown closes');
+      showDayLog('2025-01-03');
+      equal(document.querySelector('#selected-log-content .micros-details').textContent.includes('45 / 90 mg • 50% DV'), true, 'Calendar displays selected date');
+      for (const [type, date, expected] of [['weekly', '2025-01-05', '9 / 90 mg • 10% DV'], ['monthly', '2025-02-01', '2.03 / 90 mg • 2% DV']]) {
+        renderProgressReport(getProgressReportPeriod(type, date));
+        equal(document.querySelector('#progress-report-body .micros-details').textContent.includes(expected), true, `${type} report averages the full period`);
+      }
+      equal(document.getElementById('progress-report-body').textContent.includes('NaN'), false, 'Legacy logs do not produce NaN');
+      equal(JSON.stringify(appData.logs), before, 'Viewing breakdowns does not change nutrition logs');
+      results.textContent = `PASS: ${assertions} assertions`;
+      results.dataset.status = 'passed';
+    }
+    runTests().catch(error => {
+      results.textContent = `FAIL: ${error.stack || error.message}`;
+      results.dataset.status = 'failed';
+      throw error;
+    });
+  </script>
+</body>
+</html>

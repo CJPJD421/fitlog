@@ -589,6 +589,49 @@ body {
   gap: 8px;
 }
 
+.micros-trigger {
+  cursor: pointer;
+  border-radius: 12px;
+}
+
+.micros-trigger:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+
+.micros-trigger-hint {
+  text-align: right;
+  color: var(--primary);
+  font-size: 0.75rem;
+  margin-top: 5px;
+}
+
+.micros-group {
+  margin: 14px 0;
+}
+
+.micros-row {
+  margin: 8px 0;
+}
+
+.micros-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.8rem;
+  margin-bottom: 4px;
+}
+
+.micros-details {
+  margin: 10px 0;
+}
+
+.micros-details > summary {
+  cursor: pointer;
+  color: var(--primary);
+  font-weight: 600;
+}
+
 .food-list:empty::after {
   content: "No items logged for this meal.";
   font-size: 0.82rem;

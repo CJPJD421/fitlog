@@ -234,6 +234,7 @@
           </div>
 
           <!-- Macros Grid -->
+          <div class="micros-trigger" id="open-micros-btn" role="button" tabindex="0" aria-label="View micronutrients">
           <div class="macros-grid">
             <!-- Protein -->
             <div class="macro-card">
@@ -270,6 +271,8 @@
               </div>
               <span id="fat-status-text" class="macro-status">65g left</span>
             </div>
+          </div>
+          <div class="micros-trigger-hint">Micros ›</div>
           </div>
           <div id="nutrition-water-tracker" class="water-tracker"></div>
         </div>
@@ -1143,6 +1146,16 @@
             <button type="submit" class="btn btn-primary btn-full">Save Template</button>
           </div>
         </form>
+      </div>
+    </div>
+
+    <div id="micros-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="micros-modal-title">
+      <div class="modal-card card">
+        <div class="modal-header">
+          <h2 id="micros-modal-title">Micronutrients</h2>
+          <button type="button" id="close-micros-btn" class="btn btn-icon btn-ghost" aria-label="Close micronutrients">&times;</button>
+        </div>
+        <div id="micros-modal-content"></div>
       </div>
     </div>
 

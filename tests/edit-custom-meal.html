@@ -75,7 +75,7 @@
         id: 'meal1', name: 'Original', servings: 2, servingGrams: 85, extra: 'preserved',
         perServingCal: 75, perServingProtein: 7.5, perServingCarbs: 15, perServingFat: 1.5,
         ingredients: [
-          { id: 'one', name: 'Oats', calories: 100, protein: 10, carbs: 20, fat: 2, grams: 120, quantityInput: '1/2', unit: 'cup', foodSnapshot: { source: 'off', sourceId: 'oats', macros: { kcal: 83 } } },
+          { id: 'one', name: 'Oats', calories: 100, protein: 10, carbs: 20, fat: 2, micros: { fiber: 4, iron: 2 }, grams: 120, quantityInput: '1/2', unit: 'cup', foodSnapshot: { source: 'off', sourceId: 'oats', macros: { kcal: 83 } } },
           { id: 'two', name: 'Extra', calories: 50, protein: 5, carbs: 10, fat: 1, grams: 50, quantityInput: '50', unit: 'g' }
         ]
       };
@@ -105,6 +105,7 @@
       updateIngredientEditMacros();
       equal(document.getElementById('food-calories').value, '200', 'Fractional amount scales calories');
       equal(document.getElementById('food-protein').value, '20.0', 'Fractional amount scales macros');
+      equal(rescaleEntryMicros(currentMealIngredients[0], calculateFoodAmount('1', 'cup'), 'cup').fiber, 8, 'Ingredient micronutrients scale with quantity');
       const originalIngredient = currentMealIngredients[0];
       currentMealIngredients[0] = {
         calories: 200, protein: 10, quantityInput: '2', unit: 'unit', unitGramWeight: 100,
@@ -116,9 +117,9 @@
       updateIngredientEditMacros();
       equal(document.getElementById('food-calories').value, '200', 'Serving-based macros stay per unit');
       currentMealIngredients[0] = originalIngredient;
-      currentMealIngredients[0] = { ...currentMealIngredients[0], quantityInput: '1', grams: 240, calories: 200, protein: 20, carbs: 40, fat: 4 };
+      currentMealIngredients[0] = { ...currentMealIngredients[0], quantityInput: '1', grams: 240, calories: 200, protein: 20, carbs: 40, fat: 4, micros: { fiber: 8, iron: 4 } };
       document.querySelectorAll('#builder-ingredients-list .delete-btn')[1].click();
-      currentMealIngredients.push({ id: 'three', name: 'Milk', calories: 60, protein: 4, carbs: 6, fat: 2, grams: 120, quantityInput: '1/2', unit: 'cup' });
+      currentMealIngredients.push({ id: 'three', name: 'Milk', calories: 60, protein: 4, carbs: 6, fat: 2, micros: { calcium: 300, iron: 1 }, grams: 120, quantityInput: '1/2', unit: 'cup' });
       document.getElementById('meal-builder-name').value = 'Updated';
       document.getElementById('meal-builder-serving-grams').value = '';
       document.getElementById('custom-meal-form').requestSubmit();
@@ -128,6 +129,11 @@
       equal(saved.customMeals[0].id, 'meal1', 'Meal id preserved');
       equal(saved.customMeals[0].extra, 'preserved', 'Other meal fields preserved');
       equal(saved.customMeals[0].perServingCal, 130, 'Meal totals recalculated');
+      equal(saved.customMeals[0].micros.iron, 5, 'Meal micronutrients summed');
+      equal(saved.favorites[0].micros.fiber, 4, 'Favorite micronutrients per serving');
+      equal(saved.favorites[0].micros.calcium, 150, 'Favorite added ingredient micronutrients');
+      equal(saved.repeats[0].micros.fiber, 6, 'Repeat micronutrients scaled to quantity');
+      equal(saved.repeats[1].micros.calcium, 75, 'Repeat micronutrients scaled to grams');
       equal(saved.customMeals[0].servingGrams, 180, 'Derived serving weight recalculated');
       equal(saved.favorites[0].macros.kcal, 130, 'Favorite macros updated');
       equal(saved.favorites[0].serving.servingGrams, 180, 'Favorite serving updated');
@@ -142,6 +148,7 @@
       checkAndInitializeDateRepeats('2030-01-02');
       equal(appData.logs['2030-01-02'][0].name, 'Updated', 'Future repeat uses edited name');
       equal(appData.logs['2030-01-02'][0].calories, 195, 'Future repeat uses edited calories');
+      equal(appData.logs['2030-01-02'][0].micros.calcium, 225, 'Future repeat carries micronutrients');
       equal(appData.logs['2030-01-02'][0].foodSnapshot.ingredients[1].name, 'Milk', 'Future repeat uses edited ingredients');
 
       appData.repeats[0].quantityInput = 'invalid';
