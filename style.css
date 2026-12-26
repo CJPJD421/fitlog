@@ -2545,28 +2545,6 @@ body {
   gap: 6px;
 }
 
-.active-workout-notes {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  margin-bottom: 12px;
-  color: var(--text-muted);
-  font-size: 0.8rem;
-  font-weight: 600;
-}
-
-.active-workout-notes textarea {
-  width: 100%;
-  min-height: 54px;
-  resize: vertical;
-  border: 1px solid var(--card-border);
-  border-radius: 10px;
-  padding: 8px 10px;
-  background: var(--card-bg);
-  color: var(--text-main);
-  font: inherit;
-}
-
 .timer-badge {
   font-size: 0.85rem;
   font-family: monospace;

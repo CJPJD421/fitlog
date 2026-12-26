@@ -4541,11 +4541,6 @@ function openCustomExerciseForm(customExercise = null) {
 function setupWorkoutHandlers() {
   document.getElementById('resume-workout-btn').addEventListener('click', resumeActiveWorkout);
   document.getElementById('discard-workout-draft-btn').addEventListener('click', discardSavedWorkoutDraft);
-  document.getElementById('active-workout-notes').addEventListener('input', event => {
-    if (!activeWorkout) return;
-    activeWorkout.notes = event.target.value;
-    saveActiveWorkoutDraft();
-  });
 
   // Start Empty Workout
   document.getElementById('start-empty-workout-btn').addEventListener('click', () => {
@@ -5574,7 +5569,6 @@ function resumeActiveWorkout() {
   savedActiveWorkoutDraft = null;
 
   document.getElementById('active-workout-title').textContent = activeWorkout.routineName;
-  document.getElementById('active-workout-notes').value = activeWorkout.notes;
   document.getElementById('active-workout-view').classList.remove('hidden');
   document.getElementById('workout-resume-banner').classList.add('hidden');
   unlockRestTimerAudio();
@@ -5650,7 +5644,6 @@ function startWorkout(routineId = null) {
   };
 
   document.getElementById('active-workout-title').textContent = routineName;
-  document.getElementById('active-workout-notes').value = '';
   document.getElementById('active-workout-view').classList.remove('hidden');
   document.getElementById('workout-resume-banner').classList.add('hidden');
 
