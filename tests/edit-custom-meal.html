@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Custom meal editing tests</title>
+</head>
+<body>
+  <pre id="results">Running...</pre>
+  <div id="toast" hidden></div>
+  <div hidden>
+    <button id="open-create-meal-modal-btn"></button>
+    <button id="modal-open-builder-btn"></button>
+    <div id="custom-meal-modal">
+      <h2 id="custom-meal-modal-title"></h2>
+      <button id="close-custom-meal-modal-btn"></button>
+      <form id="custom-meal-form">
+        <input id="custom-meal-id">
+        <input id="meal-builder-name">
+        <input id="meal-builder-servings" type="number" step="0.5">
+        <input id="meal-builder-serving-grams" type="number" step="0.1">
+        <ul id="builder-ingredients-list"></ul>
+        <span id="builder-per-serving-cal"></span>
+        <span id="builder-per-serving-protein"></span>
+        <span id="builder-per-serving-carbs"></span>
+        <span id="builder-per-serving-fat"></span>
+        <button type="button" id="open-add-ingredient-submodal-btn"></button>
+        <button type="button" id="cancel-custom-meal-modal-btn"></button>
+        <button type="submit" id="custom-meal-submit-btn"></button>
+      </form>
+    </div>
+    <div id="custom-meal-log-modal">
+      <button id="close-custom-meal-log-btn"></button>
+      <button id="cancel-custom-meal-log-btn"></button>
+      <form id="custom-meal-log-form"></form>
+    </div>
+    <input id="food-quantity">
+    <select id="food-unit"><option value="cup">cup</option><option value="unit">unit</option></select>
+    <input id="food-serving-grams">
+    <input id="food-density">
+    <input id="food-calories">
+    <input id="food-protein">
+    <input id="food-carbs">
+    <input id="food-fat">
+  </div>
+  <script>
+    const originalDocumentAddEventListener = document.addEventListener;
+    const originalWindowAddEventListener = window.addEventListener;
+    document.addEventListener = () => {};
+    window.addEventListener = () => {};
+    const storage = new Map();
+    Object.defineProperty(window, 'localStorage', {
+      value: {
+        getItem: key => storage.has(key) ? storage.get(key) : null,
+        setItem: (key, value) => storage.set(key, String(value)),
+        removeItem: key => storage.delete(key)
+      }
+    });
+  </script>
+  <script src="../app.js"></script>
+  <script>
+    document.addEventListener = originalDocumentAddEventListener;
+    window.addEventListener = originalWindowAddEventListener;
+    const results = document.getElementById('results');
+    let assertions = 0;
+    function equal(actual, expected, description) {
+      assertions++;
+      if (actual !== expected) throw new Error(`${description}: expected ${expected}, got ${actual}`);
+    }
+
+    try {
+      appData = JSON.parse(JSON.stringify(defaultData));
+      renderAll = () => {};
+      setupCustomMealBuilder();
+      const meal = {
+        id: 'meal1', name: 'Original', servings: 2, servingGrams: 85, extra: 'preserved',
+        perServingCal: 75, perServingProtein: 7.5, perServingCarbs: 15, perServingFat: 1.5,
+        ingredients: [
+          { id: 'one', name: 'Oats', calories: 100, protein: 10, carbs: 20, fat: 2, grams: 120, quantityInput: '1/2', unit: 'cup', foodSnapshot: { source: 'off', sourceId: 'oats', macros: { kcal: 83 } } },
+          { id: 'two', name: 'Extra', calories: 50, protein: 5, carbs: 10, fat: 1, grams: 50, quantityInput: '50', unit: 'g' }
+        ]
+      };
+      appData.customMeals = [meal];
+      const snapshot = createCustomMealFavoriteSnapshot(meal, '2020-01-01T00:00:00.000Z');
+      appData.favorites = [snapshot];
+      appData.repeats = [
+        { id: 'unit', name: 'Original', source: 'custom', sourceId: 'meal1', quantityInput: '1 1/2', unit: 'unit', unitGramWeight: 85, grams: 127.5, foodSnapshot: snapshot },
+        { id: 'grams', name: 'Original', quantityInput: '90', unit: 'g', unitGramWeight: 85, grams: 90, foodSnapshot: snapshot },
+        { id: 'unrelated', name: 'Other', calories: 9 }
+      ];
+      appData.logs['2020-01-01'] = [{ name: 'Original', calories: 75, foodSnapshot: JSON.parse(JSON.stringify(snapshot)) }];
+      const historicalLog = JSON.stringify(appData.logs['2020-01-01']);
+
+      openCustomMealModal(meal);
+      equal(document.getElementById('custom-meal-modal-title').textContent, 'Edit Meal', 'Edit title');
+      equal(document.getElementById('custom-meal-submit-btn').textContent, 'Save Changes', 'Edit action');
+      document.querySelector('#builder-ingredients-list .delete-btn').click();
+      document.getElementById('cancel-custom-meal-modal-btn').click();
+      equal(meal.ingredients.length, 2, 'Cancel keeps original ingredients');
+
+      openCustomMealModal(meal);
+      addFoodModalMode = 'mealBuilder';
+      currentEditingIngredientIndex = 0;
+      document.getElementById('food-quantity').value = '1';
+      document.getElementById('food-unit').value = 'cup';
+      updateIngredientEditMacros();
+      equal(document.getElementById('food-calories').value, '200', 'Fractional amount scales calories');
+      equal(document.getElementById('food-protein').value, '20.0', 'Fractional amount scales macros');
+      const originalIngredient = currentMealIngredients[0];
+      currentMealIngredients[0] = {
+        calories: 200, protein: 10, quantityInput: '2', unit: 'unit', unitGramWeight: 100,
+        foodSnapshot: { macroBasis: 'serving', serving: { quantity: '1', servingGrams: 100 } }
+      };
+      document.getElementById('food-quantity').value = '2';
+      document.getElementById('food-unit').value = 'unit';
+      document.getElementById('food-serving-grams').value = '150';
+      updateIngredientEditMacros();
+      equal(document.getElementById('food-calories').value, '200', 'Serving-based macros stay per unit');
+      currentMealIngredients[0] = originalIngredient;
+      currentMealIngredients[0] = { ...currentMealIngredients[0], quantityInput: '1', grams: 240, calories: 200, protein: 20, carbs: 40, fat: 4 };
+      document.querySelectorAll('#builder-ingredients-list .delete-btn')[1].click();
+      currentMealIngredients.push({ id: 'three', name: 'Milk', calories: 60, protein: 4, carbs: 6, fat: 2, grams: 120, quantityInput: '1/2', unit: 'cup' });
+      document.getElementById('meal-builder-name').value = 'Updated';
+      document.getElementById('meal-builder-serving-grams').value = '';
+      document.getElementById('custom-meal-form').requestSubmit();
+
+      const saved = JSON.parse(localStorage.getItem('fitlog_data_v1'));
+      equal(saved.customMeals.length, 1, 'No duplicate meal');
+      equal(saved.customMeals[0].id, 'meal1', 'Meal id preserved');
+      equal(saved.customMeals[0].extra, 'preserved', 'Other meal fields preserved');
+      equal(saved.customMeals[0].perServingCal, 130, 'Meal totals recalculated');
+      equal(saved.customMeals[0].servingGrams, 180, 'Derived serving weight recalculated');
+      equal(saved.favorites[0].macros.kcal, 130, 'Favorite macros updated');
+      equal(saved.favorites[0].serving.servingGrams, 180, 'Favorite serving updated');
+      equal(saved.favorites[0].ingredients[1].name, 'Milk', 'Favorite ingredients updated');
+      equal(saved.customMeals[0].ingredients[0].foodSnapshot.macros.kcal, 83, 'Ingredient source snapshot preserved');
+      equal(saved.favorites[0].addedAt, '2020-01-01T00:00:00.000Z', 'Favorite timestamp preserved');
+      equal(saved.repeats[0].calories, 195, 'Fractional repeat amount preserved');
+      equal(saved.repeats[0].grams, 270, 'Repeat serving weight updated');
+      equal(saved.repeats[1].calories, 65, 'Snapshot-only repeat recalculated');
+      equal(saved.repeats[2].calories, 9, 'Unrelated repeat preserved');
+      equal(JSON.stringify(saved.logs['2020-01-01']), historicalLog, 'Historical log preserved');
+      checkAndInitializeDateRepeats('2030-01-02');
+      equal(appData.logs['2030-01-02'][0].name, 'Updated', 'Future repeat uses edited name');
+      equal(appData.logs['2030-01-02'][0].calories, 195, 'Future repeat uses edited calories');
+      equal(appData.logs['2030-01-02'][0].foodSnapshot.ingredients[1].name, 'Milk', 'Future repeat uses edited ingredients');
+
+      appData.repeats[0].quantityInput = 'invalid';
+      const beforeInvalidSave = JSON.stringify(appData);
+      openCustomMealModal(appData.customMeals[0]);
+      document.getElementById('meal-builder-name').value = 'Not saved';
+      document.getElementById('custom-meal-form').requestSubmit();
+      equal(JSON.stringify(appData), beforeInvalidSave, 'Invalid repeat blocks partial update');
+      equal(document.getElementById('toast').textContent.includes('valid quantity'), true, 'Invalid repeat reports error');
+      document.getElementById('open-create-meal-modal-btn').click();
+      equal(document.getElementById('custom-meal-modal-title').textContent, 'Create Meal', 'Create mode restored');
+      equal(currentMealIngredients.length, 0, 'Create mode starts empty');
+      results.textContent = `PASS: ${assertions} assertions`;
+      results.dataset.status = 'passed';
+    } catch (error) {
+      results.textContent = `FAIL: ${error.stack || error.message}`;
+      results.dataset.status = 'failed';
+      throw error;
+    }
+  </script>
+</body>
+</html>

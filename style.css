@@ -518,6 +518,24 @@ body {
   flex-direction: column;
 }
 
+.custom-meal-row {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.custom-meal-row .repeat-info {
+  flex: 1 1 150px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.custom-meal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
 .repeat-name {
   font-size: 0.9rem;
   font-weight: 600;

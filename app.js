@@ -95,6 +95,7 @@ let addFoodModalMode = 'dailyLog'; // 'dailyLog' | 'mealBuilder'
 let selectedSearchItem = null;
 let selectedBarcodeItem = null;
 let currentMealIngredients = [];
+let currentEditingIngredientIndex = null;
 let currentEditingFoodEntryId = null;
 let currentCustomMealToLog = null;
 let selectedRepeatFoodSnapshot = null;
@@ -1965,15 +1966,16 @@ function renderMyMealsList() {
 
     customMeals.forEach(meal => {
       const row = document.createElement('div');
-      row.className = 'repeat-item-row';
+      row.className = 'repeat-item-row custom-meal-row';
       row.innerHTML = `
         <div class="repeat-info">
           <span class="repeat-name">${escapeHtml(meal.name)} (${meal.servings} serv batch)</span>
           <span class="repeat-meta">Per Serv: ${meal.perServingCal} kcal | P: ${meal.perServingProtein}g C: ${meal.perServingCarbs}g F: ${meal.perServingFat}g</span>
         </div>
-        <div style="display: flex; gap: 6px; align-items: center;">
-            <button type="button" class="food-favorite-toggle" aria-pressed="${(appData.favorites || []).some(favorite => favorite.id === `custom:${meal.id}`)}" aria-label="Toggle favorite">${(appData.favorites || []).some(favorite => favorite.id === `custom:${meal.id}`) ? '★' : '☆'}</button>
+        <div class="custom-meal-actions">
+          <button type="button" class="food-favorite-toggle" aria-pressed="${(appData.favorites || []).some(favorite => favorite.id === `custom:${meal.id}`)}" aria-label="Toggle favorite">${(appData.favorites || []).some(favorite => favorite.id === `custom:${meal.id}`) ? '★' : '☆'}</button>
           <button class="btn btn-xs btn-primary log-meal-btn" data-id="${meal.id}">Log</button>
+          <button type="button" class="btn btn-xs btn-outline edit-meal-btn" aria-label="Edit ${escapeHtml(meal.name)}">Edit</button>
           <button class="delete-btn" data-id="${meal.id}" aria-label="Delete meal">
             <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none">
               <polyline points="3 6 5 6 21 6"></polyline>
@@ -1985,6 +1987,11 @@ function renderMyMealsList() {
 
       row.querySelector('.log-meal-btn').addEventListener('click', () => {
         logCustomMeal(meal.id);
+      });
+      row.querySelector('.edit-meal-btn').addEventListener('click', () => {
+        document.getElementById('add-food-modal').classList.add('hidden');
+        stopBarcodeScanner();
+        openCustomMealModal(meal);
       });
       row.querySelector('.food-favorite-toggle').addEventListener('click', event => {
         const favorited = toggleFoodFavorite(createCustomMealFavoriteSnapshot(meal));
@@ -2931,6 +2938,7 @@ function resetAllFitLogData(confirmButton) {
 function openAddFoodModal(mode = 'dailyLog', mealSlot = 'Snacks') {
   addFoodModalMode = mode;
   currentEditingFoodEntryId = null;
+  currentEditingIngredientIndex = null;
   document.getElementById('food-meal-slot').value = mealSlot;
 
   const titleEl = document.getElementById('food-modal-title');
@@ -2999,6 +3007,7 @@ function setupModals() {
     addFoodModal.classList.add('hidden');
     stopBarcodeScanner();
     currentEditingFoodEntryId = null;
+    currentEditingIngredientIndex = null;
     document.getElementById('food-form-submit-btn').textContent = 'Add Entry';
   };
 
@@ -3035,8 +3044,12 @@ function setupModals() {
     if (!name) return;
 
     if (addFoodModalMode === 'mealBuilder') {
-      currentMealIngredients.push({
-        id: 'ing_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+      const existingIngredient = currentEditingIngredientIndex !== null
+        ? currentMealIngredients[currentEditingIngredientIndex]
+        : null;
+      const ingredient = {
+        ...(existingIngredient || {}),
+        id: existingIngredient ? existingIngredient.id : 'ing_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
         name,
         calories,
         grams,
@@ -3048,10 +3061,12 @@ function setupModals() {
         unit,
         unitGramWeight,
         densityGPerMl
-      });
+      };
+      if (existingIngredient) currentMealIngredients[currentEditingIngredientIndex] = ingredient;
+      else currentMealIngredients.push(ingredient);
       renderBuilderIngredientsList();
       closeFoodModal();
-      showToast(`Added ${name} to recipe`);
+      showToast(`${existingIngredient ? 'Updated' : 'Added'} ${name} ${existingIngredient ? 'in' : 'to'} recipe`);
     } else {
       if (!appData.logs[currentDateStr]) {
         appData.logs[currentDateStr] = [];
@@ -3085,6 +3100,12 @@ function setupModals() {
       closeFoodModal();
       showToast(`Saved ${name} to ${mealSlot}`);
     }
+  });
+
+  ['food-quantity', 'food-unit', 'food-serving-grams', 'food-density'].forEach(id => {
+    const input = document.getElementById(id);
+    input.addEventListener('input', updateIngredientEditMacros);
+    input.addEventListener('change', updateIngredientEditMacros);
   });
 
   // Open Add Repeat Modal
@@ -3934,6 +3955,133 @@ function updateBarcodePreviewCalculations() {
 }
 
 // --- Step 2: Custom Meal / Recipe Builder ---
+function openCustomMealModal(meal = null) {
+  const form = document.getElementById('custom-meal-form');
+  form.reset();
+  document.getElementById('custom-meal-id').value = meal ? meal.id : '';
+  document.getElementById('custom-meal-modal-title').textContent = meal ? 'Edit Meal' : 'Create Meal';
+  document.getElementById('custom-meal-submit-btn').textContent = meal ? 'Save Changes' : 'Create Meal';
+  document.getElementById('meal-builder-name').value = meal ? meal.name : '';
+  document.getElementById('meal-builder-servings').value = meal ? meal.servings : 1;
+  const servingGramsInput = document.getElementById('meal-builder-serving-grams');
+  servingGramsInput.step = meal ? 'any' : '0.1';
+  servingGramsInput.value = meal && meal.servingGrams || '';
+  currentMealIngredients = meal && Array.isArray(meal.ingredients)
+    ? meal.ingredients.map(ingredient => ({ ...ingredient }))
+    : [];
+  renderBuilderIngredientsList();
+  document.getElementById('custom-meal-modal').classList.remove('hidden');
+}
+
+function editMealIngredient(index) {
+  const ingredient = currentMealIngredients[index];
+  if (!ingredient) return;
+  const originalAmount = calculateFoodAmount(
+    ingredient.quantityInput || (ingredient.grams ? String(ingredient.grams) : '1'),
+    ingredient.unit || 'g', ingredient.unitGramWeight, ingredient.densityGPerMl
+  );
+  if (!originalAmount && !positiveFoodNumber(ingredient.grams)) {
+    showToast('Cannot determine this ingredient amount. Remove and add it again.');
+    return;
+  }
+  openAddFoodModal('mealBuilder');
+  currentEditingIngredientIndex = index;
+  document.getElementById('food-name').value = ingredient.name;
+  document.getElementById('food-calories').value = ingredient.calories;
+  document.getElementById('food-grams').value = ingredient.gramsOverride || !ingredient.quantityInput ? (ingredient.grams || '') : '';
+  document.getElementById('food-protein').value = ingredient.protein;
+  document.getElementById('food-carbs').value = ingredient.carbs;
+  document.getElementById('food-fat').value = ingredient.fat;
+  document.getElementById('food-quantity').value = ingredient.quantityInput || (ingredient.grams ? String(ingredient.grams) : '1');
+  document.getElementById('food-unit').value = ingredient.unit || 'g';
+  document.getElementById('food-serving-grams').value = ingredient.unitGramWeight || '';
+  document.getElementById('food-density').value = ingredient.densityGPerMl || '';
+  document.getElementById('food-modal-title').textContent = 'Edit Ingredient';
+  document.getElementById('food-form-submit-btn').textContent = 'Save Changes';
+  switchModalTab('manual-tab');
+}
+
+function updateIngredientEditMacros() {
+  if (addFoodModalMode !== 'mealBuilder' || currentEditingIngredientIndex === null) return;
+  const ingredient = currentMealIngredients[currentEditingIngredientIndex];
+  const originalAmount = calculateFoodAmount(
+    ingredient.quantityInput || (ingredient.grams ? String(ingredient.grams) : '1'),
+    ingredient.unit || 'g', ingredient.unitGramWeight, ingredient.densityGPerMl
+  ) || (positiveFoodNumber(ingredient.grams) ? { grams: Number(ingredient.grams) } : null);
+  const amount = calculateFoodAmount(
+    document.getElementById('food-quantity').value.trim(),
+    document.getElementById('food-unit').value,
+    document.getElementById('food-serving-grams').value,
+    document.getElementById('food-density').value
+  );
+  if (!originalAmount || !amount) return;
+  const snapshot = ingredient.foodSnapshot;
+  const serving = snapshot && snapshot.serving || {};
+  const basis = snapshot && snapshot.macroBasis;
+  const food = {
+    macroBasis: basis,
+    servingQuantity: serving.quantity,
+    servingGrams: serving.servingGrams || serving.grams
+  };
+  const factor = originalAmount.quantity
+    ? getFoodMacroFactor(food, { ...amount, unit: document.getElementById('food-unit').value }) /
+      getFoodMacroFactor(food, { ...originalAmount, unit: ingredient.unit || 'g' })
+    : amount.grams / originalAmount.grams;
+  document.getElementById('food-calories').value = Math.round((Number(ingredient.calories) || 0) * factor);
+  ['protein', 'carbs', 'fat'].forEach(macro => {
+    document.getElementById(`food-${macro}`).value = (Math.round((Number(ingredient[macro]) || 0) * factor * 10) / 10).toFixed(1);
+  });
+}
+
+function updateMealRepeatTemplates(oldMeal, meal) {
+  const snapshot = createCustomMealFavoriteSnapshot(meal);
+  const updatedRepeats = [];
+  for (const repeat of appData.repeats || []) {
+    const savedSnapshot = repeat.foodSnapshot || {};
+    const matchesSource = repeat.source === 'custom' && String(repeat.sourceId) === String(meal.id);
+    const matchesSnapshot = savedSnapshot.source === 'custom' &&
+      (String(savedSnapshot.sourceId || '') === String(meal.id) || savedSnapshot.id === `custom:${meal.id}`);
+    if (!matchesSource && !matchesSnapshot) {
+      updatedRepeats.push(repeat);
+      continue;
+    }
+
+    const quantityInput = repeat.quantityInput || (repeat.grams ? String(repeat.grams) : '1');
+    const unit = repeat.unit || (repeat.grams ? 'g' : 'unit');
+    const unitGramWeight = positiveFoodNumber(repeat.unitGramWeight) === positiveFoodNumber(oldMeal.servingGrams)
+      ? positiveFoodNumber(meal.servingGrams)
+      : positiveFoodNumber(repeat.unitGramWeight) || positiveFoodNumber(meal.servingGrams);
+    const densityGPerMl = positiveFoodNumber(repeat.densityGPerMl) === positiveFoodNumber(oldMeal.densityGPerMl)
+      ? positiveFoodNumber(meal.densityGPerMl)
+      : positiveFoodNumber(repeat.densityGPerMl) || positiveFoodNumber(meal.densityGPerMl);
+    const amount = calculateFoodAmount(quantityInput, unit, unitGramWeight, densityGPerMl);
+    if (!amount) {
+      showToast(`Cannot update repeat "${repeat.name}": remove or recreate it with a valid quantity.`);
+      return null;
+    }
+    const factor = getFoodMacroFactor({
+      macroBasis: 'serving',
+      servingQuantity: '1',
+      servingGrams: meal.servingGrams
+    }, { ...amount, unit });
+    updatedRepeats.push({
+      ...repeat,
+      name: meal.name,
+      calories: Math.round(meal.perServingCal * factor),
+      protein: Math.round(meal.perServingProtein * factor * 10) / 10,
+      carbs: Math.round(meal.perServingCarbs * factor * 10) / 10,
+      fat: Math.round(meal.perServingFat * factor * 10) / 10,
+      quantityInput,
+      unit,
+      grams: repeat.gramsOverride ? repeat.grams : amount.grams,
+      unitGramWeight,
+      densityGPerMl,
+      foodSnapshot: { ...savedSnapshot, ...snapshot, addedAt: savedSnapshot.addedAt || snapshot.addedAt }
+    });
+  }
+  return updatedRepeats;
+}
+
 function setupCustomMealBuilder() {
   const customMealModal = document.getElementById('custom-meal-modal');
   const customMealForm = document.getElementById('custom-meal-form');
@@ -3941,17 +4089,7 @@ function setupCustomMealBuilder() {
   const customMealLogModal = document.getElementById('custom-meal-log-modal');
   const customMealLogForm = document.getElementById('custom-meal-log-form');
 
-  // Open Custom Meal Modal from Nutrition tab button or Modal tab button
-  const openCustomMealModal = () => {
-    currentMealIngredients = [];
-    customMealForm.reset();
-    servingsInput.value = 1;
-    document.getElementById('meal-builder-serving-grams').value = '';
-    renderBuilderIngredientsList();
-    customMealModal.classList.remove('hidden');
-  };
-
-  document.getElementById('open-create-meal-modal-btn').addEventListener('click', openCustomMealModal);
+  document.getElementById('open-create-meal-modal-btn').addEventListener('click', () => openCustomMealModal());
   document.getElementById('modal-open-builder-btn').addEventListener('click', () => {
     document.getElementById('add-food-modal').classList.add('hidden');
     stopBarcodeScanner();
@@ -4032,6 +4170,13 @@ function setupCustomMealBuilder() {
   customMealForm.addEventListener('submit', (e) => {
     e.preventDefault();
     const name = document.getElementById('meal-builder-name').value.trim();
+    const mealId = document.getElementById('custom-meal-id').value;
+    const mealIndex = mealId ? (appData.customMeals || []).findIndex(meal => meal.id === mealId) : -1;
+    if (mealId && mealIndex < 0) {
+      showToast('This meal is no longer available.');
+      return;
+    }
+    const oldMeal = mealIndex >= 0 ? appData.customMeals[mealIndex] : null;
     const servings = parseFloat(servingsInput.value) || 1;
 
     if (!name) {
@@ -4046,16 +4191,17 @@ function setupCustomMealBuilder() {
     let batchCal = 0, batchP = 0, batchC = 0, batchF = 0;
     let batchGrams = 0;
     currentMealIngredients.forEach(ing => {
-      batchCal += ing.calories;
-      batchP += ing.protein;
-      batchC += ing.carbs;
-      batchF += ing.fat;
+      batchCal += Number(ing.calories) || 0;
+      batchP += Number(ing.protein) || 0;
+      batchC += Number(ing.carbs) || 0;
+      batchF += Number(ing.fat) || 0;
       batchGrams += Number(ing.grams) || 0;
     });
     const explicitServingGrams = Number(document.getElementById('meal-builder-serving-grams').value) || null;
 
     const newMeal = {
-      id: 'meal_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+      ...(oldMeal || {}),
+      id: oldMeal ? oldMeal.id : 'meal_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
       name,
       servings,
       servingGrams: explicitServingGrams || (batchGrams > 0 ? batchGrams / servings : null),
@@ -4070,8 +4216,20 @@ function setupCustomMealBuilder() {
       perServingFat: Math.round((batchF / servings) * 10) / 10
     };
 
-    if (!appData.customMeals) appData.customMeals = [];
-    appData.customMeals.push(newMeal);
+    if (oldMeal) {
+      const repeats = updateMealRepeatTemplates(oldMeal, newMeal);
+      if (!repeats) return;
+      appData.customMeals[mealIndex] = newMeal;
+      appData.repeats = repeats;
+      appData.favorites = (appData.favorites || []).map(favorite =>
+        favorite.source === 'custom' && String(favorite.sourceId) === String(mealId)
+          ? { ...favorite, ...createCustomMealFavoriteSnapshot(newMeal, favorite.addedAt) }
+          : favorite
+      );
+    } else {
+      if (!appData.customMeals) appData.customMeals = [];
+      appData.customMeals.push(newMeal);
+    }
     saveData();
     renderAll();
     customMealModal.classList.add('hidden');
@@ -4084,7 +4242,7 @@ function renderBuilderIngredientsList() {
   if (!listEl) return;
   listEl.innerHTML = '';
 
-  currentMealIngredients.forEach(ing => {
+  currentMealIngredients.forEach((ing, index) => {
     const li = document.createElement('li');
     li.className = 'food-item';
     li.innerHTML = `
@@ -4100,6 +4258,7 @@ function renderBuilderIngredientsList() {
       </div>
       <div class="food-right">
         <span class="food-cal">${Math.round(ing.calories)} kcal</span>
+        ${document.getElementById('custom-meal-id').value ? '<button type="button" class="btn btn-xs btn-outline edit-ingredient-btn" aria-label="Edit ingredient">Edit</button>' : ''}
         <button type="button" class="delete-btn" data-id="${ing.id}" aria-label="Remove ingredient">
           <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none">
             <polyline points="3 6 5 6 21 6"></polyline>
@@ -4109,8 +4268,11 @@ function renderBuilderIngredientsList() {
       </div>
     `;
 
+    const editButton = li.querySelector('.edit-ingredient-btn');
+    if (editButton) editButton.addEventListener('click', () => editMealIngredient(index));
     li.querySelector('.delete-btn').addEventListener('click', () => {
-      currentMealIngredients = currentMealIngredients.filter(i => i.id !== ing.id);
+      if (document.getElementById('custom-meal-id').value) currentMealIngredients.splice(index, 1);
+      else currentMealIngredients = currentMealIngredients.filter(i => i.id !== ing.id);
       renderBuilderIngredientsList();
     });
 
