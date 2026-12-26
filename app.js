@@ -4385,6 +4385,12 @@ function estimateWorkoutBurn(session, weightKg = weightFromLbs(getLatestKnownWei
   return Math.round(volumeLbs * 0.015) + Math.round(cardioKcal);
 }
 
+function estimatePushPullBurn(dateKey) {
+  const { pushUps, pullUps } = getPushPullDay(dateKey);
+  const weightLbs = getLatestKnownWeightLbs() || weightToLbs(70, 'kg');
+  return Math.round((pushUps * weightLbs * 0.65 + pullUps * weightLbs * 0.95) * 0.015);
+}
+
 function formatWorkoutBurn(kcal) {
   return `~${formatReportNumber(kcal, 0)} kcal`;
 }
@@ -6762,7 +6768,8 @@ function calculateProgressReport(report) {
     ? Math.round((completedScheduledSessions / scheduledSessions) * 100)
     : 0;
   const workoutDates = new Set(sessions.map(session => session.date));
-  const workoutBurn = sessions.reduce((total, session) => total + estimateWorkoutBurn(session), 0);
+  const workoutBurn = sessions.reduce((total, session) => total + estimateWorkoutBurn(session), 0) +
+    dates.reduce((total, date) => total + estimatePushPullBurn(date), 0);
 
   const routineTypeCounts = { strength: 0, cardio: 0, mixed: 0 };
   const routineTypeTimes = { strength: 0, cardio: 0, mixed: 0 };
@@ -7035,7 +7042,7 @@ function renderProgressReport(report) {
       <div class="progress-report-stat-grid">
         ${renderReportStat('Scheduled sessions completed', `${stats.completedScheduledSessions} / ${stats.scheduledSessions}`, `${stats.completionPercent}% schedule completion • ${stats.sessionCount} total sessions`)}
         ${renderReportStat('Active workout time', formatReportDuration(stats.activeWorkoutSeconds))}
-        ${renderReportStat('Est. Workout Burn', formatWorkoutBurn(stats.workoutBurn), `${formatWorkoutBurn(stats.days ? stats.workoutBurn / stats.days : 0)} daily average • Estimate only; does not affect nutrition targets. Uses current weight or 70 kg if unset.`)}
+        ${renderReportStat('Est. Workout Burn', formatWorkoutBurn(stats.workoutBurn), `${formatWorkoutBurn(stats.days ? stats.workoutBurn / stats.days : 0)} daily average • Includes standalone Push/Pull. Estimate only; does not affect nutrition targets. Uses current weight or 70 kg if unset.`)}
         ${renderReportStat('Days logged', `${stats.loggingDays} / ${stats.days}`, `Longest logging streak: ${stats.longestLoggingStreak} days`)}
       </div>
       <div class="progress-report-list">${routineTypeBreakdown}</div>
@@ -7567,12 +7574,11 @@ function showDayLog(dateKey) {
 
   if (workoutSessions.length > 0 || hasPushPull) {
     workoutSection.innerHTML = workoutHtml;
-    if (workoutSessions.length > 0) {
-      const burnSummary = document.createElement('p');
-      burnSummary.className = 'section-desc';
-      burnSummary.textContent = `Est. Burn: ${formatWorkoutBurn(workoutSessions.reduce((total, session) => total + estimateWorkoutBurn(session), 0))} • Estimate only; does not affect nutrition targets. Uses current weight or 70 kg if unset.`;
-      workoutSection.appendChild(burnSummary);
-    }
+    const burnSummary = document.createElement('p');
+    burnSummary.className = 'section-desc';
+    const workoutBurn = workoutSessions.reduce((total, session) => total + estimateWorkoutBurn(session), 0);
+    burnSummary.textContent = `Est. Burn: ${formatWorkoutBurn(workoutBurn + estimatePushPullBurn(dateKey))} • Includes standalone Push/Pull. Estimate only; does not affect nutrition targets. Uses current weight or 70 kg if unset.`;
+    workoutSection.appendChild(burnSummary);
     if (hasPushPull) {
       const pushPullCard = document.createElement('div');
       pushPullCard.className = 'card push-pull-calendar-summary';

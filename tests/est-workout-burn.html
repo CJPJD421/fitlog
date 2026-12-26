@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Estimated workout burn tests</title>
+</head>
+<body>
+  <pre id="results">Running...</pre>
+  <div id="selected-day-log" hidden>
+    <div id="selected-log-date-title"></div>
+    <div id="selected-log-content"></div>
+  </div>
+  <div id="progress-report-modal" hidden>
+    <div id="progress-report-title"></div>
+    <div id="progress-report-body"></div>
+  </div>
+  <script>
+    const originalDocumentAddEventListener = document.addEventListener;
+    const originalWindowAddEventListener = window.addEventListener;
+    document.addEventListener = () => {};
+    window.addEventListener = () => {};
+  </script>
+  <script src="../app.js"></script>
+  <script>
+    document.addEventListener = originalDocumentAddEventListener;
+    window.addEventListener = originalWindowAddEventListener;
+    const results = document.getElementById('results');
+    let assertions = 0;
+    function equal(actual, expected, description) {
+      assertions++;
+      if (actual !== expected) throw new Error(`${description}: expected ${expected}, got ${actual}`);
+    }
+
+    try {
+      appData = JSON.parse(JSON.stringify(defaultData));
+      appData.schedule = normalizeScheduleData({ ...appData.schedule, startDate: '2024-12-30' });
+      appData.profile.currentWeightLbs = 200;
+      appData.pushPull.logs = {
+        '2024-12-28': { pushUps: 100, pullUps: 0 },
+        '2025-01-03': { pushUps: 1, pullUps: 0 },
+        '2025-01-04': { pushUps: 10, pullUps: 5 },
+        '2025-01-20': { pushUps: 4, pullUps: 0 },
+        '2025-02-01': { pushUps: 100, pullUps: 0 }
+      };
+      appData.workoutHistory = [{
+        id: 'test',
+        date: '2025-01-03',
+        routineName: 'Test',
+        durationStr: '10:00',
+        totalVolume: 1000,
+        exercises: [{ name: 'Press', sets: [{ weight: 100, reps: 10 }] }]
+      }];
+
+      equal(getScheduleStatusForDate('2025-01-04').isWorkoutDay, false, 'Fixture is a rest day');
+      const stateBefore = JSON.stringify(appData);
+      equal(estimatePushPullBurn('2025-01-04'), 34, 'Combined push and pull estimate');
+      equal(estimatePushPullBurn('2025-01-03'), 2, 'Push-only estimate');
+      appData.pushPull.logs['2025-01-02'] = { pullUps: 10 };
+      equal(estimatePushPullBurn('2025-01-02'), 29, 'Pull-only estimate');
+      delete appData.pushPull.logs['2025-01-02'];
+      equal(estimatePushPullBurn('2025-01-02'), 0, 'Missing tracker date');
+
+      showDayLog('2025-01-04');
+      equal(document.querySelector('#selected-log-content .day-log-section:nth-child(2) > p').textContent.startsWith('Est. Burn: ~34 kcal'), true, 'Rest day detail');
+      showDayLog('2025-01-03');
+      equal(document.querySelector('#selected-log-content .day-log-section:nth-child(2) > p').textContent.startsWith('Est. Burn: ~17 kcal'), true, 'Workout and tracker day detail');
+
+      const weekly = getProgressReportPeriod('weekly', '2025-01-05');
+      const monthly = getProgressReportPeriod('monthly', '2025-02-01');
+      equal(calculateProgressReport(weekly).workoutBurn, 51, 'Weekly burn and date boundaries');
+      equal(calculateProgressReport(monthly).workoutBurn, 59, 'Monthly burn and date boundaries');
+      for (const [report, expected] of [[weekly, '~51 kcal'], [monthly, '~59 kcal']]) {
+        renderProgressReport(report);
+        const stat = [...document.querySelectorAll('.progress-report-stat')]
+          .find(item => item.querySelector('.progress-report-stat-label').textContent === 'Est. Workout Burn');
+        equal(stat.querySelector('.progress-report-stat-value').textContent, expected, `${report.type} report display`);
+      }
+      equal(JSON.stringify(appData), stateBefore, 'Estimates do not modify stored data');
+
+      appData.caloriePlan.weightUnit = 'kg';
+      appData.weightLogs['2025-01-01'] = 100;
+      equal(estimatePushPullBurn('2025-01-04'), 17, 'Latest saved weight remains in pounds with kg display');
+      appData.weightLogs = {};
+      appData.pushPull.logs = {
+        '2025-01-03': { pushUps: 3 },
+        '2025-01-04': { pullUps: 3 }
+      };
+      const workoutHistory = appData.workoutHistory;
+      appData.workoutHistory = [];
+      equal(calculateProgressReport(weekly).workoutBurn, 15, 'Tracker-only report sums rounded daily burns');
+
+      appData.profile.currentWeightLbs = null;
+      appData.pushPull.logs['2025-01-04'] = { pushUps: 10, pullUps: 5 };
+      equal(estimatePushPullBurn('2025-01-04'), 26, 'Unset weight uses 70 kg fallback');
+      appData.workoutHistory = workoutHistory;
+      appData.pushPull = normalizePushPullData(undefined);
+      equal(estimatePushPullBurn('2025-01-04'), 0, 'Older data without tracker state');
+      equal(calculateProgressReport(weekly).workoutBurn, 15, 'Older data keeps workout-only burn');
+
+      results.textContent = `PASS: ${assertions} assertions`;
+      results.dataset.status = 'passed';
+    } catch (error) {
+      results.textContent = `FAIL: ${error.stack || error.message}`;
+      results.dataset.status = 'failed';
+      throw error;
+    }
+  </script>
+</body>
+</html>
