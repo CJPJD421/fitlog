@@ -37,7 +37,7 @@
       appData.profile.currentWeightLbs = 200;
       appData.pushPull.logs = {
         '2024-12-28': { pushUps: 100, pullUps: 0 },
-        '2025-01-03': { pushUps: 1, pullUps: 0 },
+        '2025-01-03': { pushUps: 3, pullUps: 0 },
         '2025-01-04': { pushUps: 10, pullUps: 5 },
         '2025-01-20': { pushUps: 4, pullUps: 0 },
         '2025-02-01': { pushUps: 100, pullUps: 0 }
@@ -53,23 +53,23 @@
 
       equal(getScheduleStatusForDate('2025-01-04').isWorkoutDay, false, 'Fixture is a rest day');
       const stateBefore = JSON.stringify(appData);
-      equal(estimatePushPullBurn('2025-01-04'), 34, 'Combined push and pull estimate');
-      equal(estimatePushPullBurn('2025-01-03'), 2, 'Push-only estimate');
+      equal(estimatePushPullBurn('2025-01-04'), 10, 'Combined push and pull estimate');
+      equal(estimatePushPullBurn('2025-01-03'), 1, 'Push-only estimate');
       appData.pushPull.logs['2025-01-02'] = { pullUps: 10 };
-      equal(estimatePushPullBurn('2025-01-02'), 29, 'Pull-only estimate');
+      equal(estimatePushPullBurn('2025-01-02'), 11, 'Pull-only estimate');
       delete appData.pushPull.logs['2025-01-02'];
       equal(estimatePushPullBurn('2025-01-02'), 0, 'Missing tracker date');
 
       showDayLog('2025-01-04');
-      equal(document.querySelector('#selected-log-content .day-log-section:nth-child(2) > p').textContent.startsWith('Est. Burn: ~34 kcal'), true, 'Rest day detail');
+      equal(document.querySelector('#selected-log-content .day-log-section:nth-child(2) > p').textContent.startsWith('Est. Burn: ~10 kcal'), true, 'Rest day detail');
       showDayLog('2025-01-03');
-      equal(document.querySelector('#selected-log-content .day-log-section:nth-child(2) > p').textContent.startsWith('Est. Burn: ~17 kcal'), true, 'Workout and tracker day detail');
+      equal(document.querySelector('#selected-log-content .day-log-section:nth-child(2) > p').textContent.startsWith('Est. Burn: ~16 kcal'), true, 'Workout and tracker day detail');
 
       const weekly = getProgressReportPeriod('weekly', '2025-01-05');
       const monthly = getProgressReportPeriod('monthly', '2025-02-01');
-      equal(calculateProgressReport(weekly).workoutBurn, 51, 'Weekly burn and date boundaries');
-      equal(calculateProgressReport(monthly).workoutBurn, 59, 'Monthly burn and date boundaries');
-      for (const [report, expected] of [[weekly, '~51 kcal'], [monthly, '~59 kcal']]) {
+      equal(calculateProgressReport(weekly).workoutBurn, 26, 'Weekly burn and date boundaries');
+      equal(calculateProgressReport(monthly).workoutBurn, 28, 'Monthly burn and date boundaries');
+      for (const [report, expected] of [[weekly, '~26 kcal'], [monthly, '~28 kcal']]) {
         renderProgressReport(report);
         const stat = [...document.querySelectorAll('.progress-report-stat')]
           .find(item => item.querySelector('.progress-report-stat-label').textContent === 'Est. Workout Burn');
@@ -79,7 +79,7 @@
 
       appData.caloriePlan.weightUnit = 'kg';
       appData.weightLogs['2025-01-01'] = 100;
-      equal(estimatePushPullBurn('2025-01-04'), 17, 'Latest saved weight remains in pounds with kg display');
+      equal(estimatePushPullBurn('2025-01-04'), 5, 'Latest saved weight remains in pounds with kg display');
       appData.weightLogs = {};
       appData.pushPull.logs = {
         '2025-01-03': { pushUps: 3 },
@@ -87,11 +87,18 @@
       };
       const workoutHistory = appData.workoutHistory;
       appData.workoutHistory = [];
-      equal(calculateProgressReport(weekly).workoutBurn, 15, 'Tracker-only report sums rounded daily burns');
+      equal(calculateProgressReport(weekly).workoutBurn, 4, 'Tracker-only report sums rounded daily burns');
 
       appData.profile.currentWeightLbs = null;
       appData.pushPull.logs['2025-01-04'] = { pushUps: 10, pullUps: 5 };
-      equal(estimatePushPullBurn('2025-01-04'), 26, 'Unset weight uses 70 kg fallback');
+      equal(estimatePushPullBurn('2025-01-04'), 8, 'Unset weight uses 150 lb fallback');
+      appData.profile.currentWeightLbs = 145;
+      appData.pushPull.logs['2025-01-04'] = { pushUps: 21, pullUps: 0 };
+      equal(estimatePushPullBurn('2025-01-04'), 7, '21 push-ups at 145 lb');
+      appData.pushPull.logs['2025-01-04'] = { pushUps: 0, pullUps: 17 };
+      equal(estimatePushPullBurn('2025-01-04'), 14, '17 pull-ups at 145 lb');
+      appData.pushPull.logs['2025-01-04'] = { pushUps: 2, pullUps: 1 };
+      equal(estimatePushPullBurn('2025-01-04'), 1, 'Round combined burn instead of each exercise');
       appData.workoutHistory = workoutHistory;
       appData.pushPull = normalizePushPullData(undefined);
       equal(estimatePushPullBurn('2025-01-04'), 0, 'Older data without tracker state');
