@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Home cycle navigation tests</title>
+  <style>
+    .tab-content { display: none; }
+    .tab-content.active { display: block; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <pre id="results">Running...</pre>
+  <button id="home-back-btn">Home</button>
+  <h1 id="header-title"></h1>
+  <section id="home-tab" class="tab-content active">
+    <div id="home-window-card">
+      <div class="gta-window-header"><span id="home-window-title"></span></div>
+      <span id="home-cycle-text"></span>
+      <span id="home-cycle-assignment-label"></span>
+      <div id="home-cycle-routines"></div>
+      <div id="home-cycle-bar"></div>
+    </div>
+  </section>
+  <section id="workouts-tab" class="tab-content">
+    <div id="routines-list"></div>
+  </section>
+  <div id="home-routine-preview" class="hidden">
+    <button id="home-routine-preview-back">Back</button>
+    <h2 id="home-routine-preview-title"></h2>
+    <div id="home-routine-preview-type"></div>
+    <ul id="home-routine-preview-exercises"></ul>
+    <button id="home-routine-preview-start">Start Workout</button>
+  </div>
+  <script>
+    const originalDocumentAddEventListener = document.addEventListener;
+    const originalWindowAddEventListener = window.addEventListener;
+    document.addEventListener = () => {};
+    window.addEventListener = () => {};
+  </script>
+  <script src="../app.js"></script>
+  <script>
+    document.addEventListener = originalDocumentAddEventListener;
+    window.addEventListener = originalWindowAddEventListener;
+    window.scrollTo = () => {};
+    const results = document.getElementById('results');
+    let assertions = 0;
+    function equal(actual, expected, description) {
+      assertions++;
+      if (actual !== expected) throw new Error(`${description}: expected ${expected}, got ${actual}`);
+    }
+
+    try {
+      appData = JSON.parse(JSON.stringify(defaultData));
+      const today = getTodayDateStr();
+      appData.customExercises = [{ id: 'bench', name: 'Bench Press' }];
+      appData.routines = [
+        { id: 'one', name: 'Push', type: 'strength', exercises: [{ exerciseId: 'bench', targetSets: 4 }] },
+        { id: 'two', name: 'Pull', type: 'cardio', exercises: [] }
+      ];
+      appData.schedule = normalizeScheduleData({
+        name: 'My Cycle', pattern: ['workout'], startDate: today, routineIdsByIndex: [['one', 'two']]
+      });
+      appData.workoutHistory = [{ date: today, routineId: 'one', routineName: 'Push' }];
+      let startedRoutine = null;
+      let blockStart = false;
+      startWorkout = id => {
+        if (blockStart) return;
+        startedRoutine = id;
+        activeWorkout = { routineId: id };
+      };
+      setupTabNavigation();
+      renderHomeDashboard();
+
+      const cycleCard = document.getElementById('home-window-card');
+      const header = cycleCard.querySelector('.gta-window-header');
+      const preview = document.getElementById('home-routine-preview');
+      const title = document.getElementById('home-routine-preview-title');
+      const back = document.getElementById('home-routine-preview-back');
+      const start = document.getElementById('home-routine-preview-start');
+      equal(document.getElementById('home-window-title').textContent, 'My Cycle', 'Cycle title preserved');
+      equal(document.getElementById('home-cycle-text').textContent, 'Day 1 of 1 • Workout Day', 'Cycle description preserved');
+      equal([...cycleCard.querySelectorAll('.home-cycle-routine-link')].map(item => item.textContent.trim()).join(','), 'Push,Pull', 'Routine labels preserved');
+      header.click();
+      equal(preview.classList.contains('hidden'), false, 'Header opens routine preview');
+      equal(title.textContent, 'Pull', 'Header selects first uncompleted routine');
+      equal(document.activeElement, start, 'Start Workout receives focus');
+      equal(startedRoutine, null, 'Navigation does not start a workout');
+      back.click();
+      equal(preview.classList.contains('hidden'), true, 'Back closes preview');
+      equal(document.getElementById('home-tab').classList.contains('active'), true, 'Back stays on home');
+      equal(document.activeElement, header, 'Back restores focus');
+      cycleCard.querySelector('[data-routine-id="one"].home-cycle-routine-link').click();
+      equal(title.textContent, 'Push', 'First badge opens its own routine');
+      equal(document.getElementById('home-routine-preview-exercises').textContent.includes('Bench Press'), true, 'Preview lists exercises');
+      equal(document.getElementById('home-routine-preview-exercises').textContent.includes('4 sets'), true, 'Preview lists set counts');
+      start.click();
+      equal(startedRoutine, 'one', 'Preview starts selected workout');
+      equal(preview.classList.contains('hidden'), true, 'Preview closes after workout starts');
+      activeWorkout = null;
+      cycleCard.querySelector('[data-routine-id="two"].home-cycle-routine-link')
+        .dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+      equal(title.textContent, 'Pull', 'Keyboard opens the selected routine');
+      blockStart = true;
+      start.click();
+      equal(preview.classList.contains('hidden'), false, 'Preview stays open when start is blocked');
+      blockStart = false;
+      preview.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      equal(preview.classList.contains('hidden'), true, 'Escape closes preview');
+      cycleCard.querySelector('[data-routine-id="one"].home-cycle-start-routine').click();
+      equal(startedRoutine, 'one', 'Existing Start button still starts its routine');
+      equal(document.getElementById('home-tab').classList.contains('active'), true, 'Start does not trigger card navigation');
+      activeWorkout = null;
+
+      appData.workoutHistory = [{ date: today, routineName: 'Push' }];
+      header.click();
+      equal(title.textContent, 'Pull', 'Legacy session name counts as completed');
+      back.click();
+      appData.workoutHistory.push({ date: today, routineId: 'two' });
+      header.click();
+      equal(title.textContent, 'Push', 'All completed routines fall back to the first');
+      back.click();
+
+      appData.schedule = normalizeScheduleData({
+        name: 'Rest', pattern: ['rest'], startDate: today, routineIdsByIndex: [[]]
+      });
+      renderHomeDashboard();
+      equal(cycleCard.classList.contains('is-clickable'), false, 'Rest day has no affordance');
+      equal(header.hasAttribute('tabindex'), false, 'Rest day header is not focusable');
+      cycleCard.click();
+      equal(document.getElementById('home-tab').classList.contains('active'), true, 'Rest day click is safe');
+      equal(preview.classList.contains('hidden'), true, 'Rest day does not open preview');
+
+      appData.schedule = normalizeScheduleData({
+        pattern: ['workout'], startDate: today, routineIdsByIndex: [[]]
+      });
+      renderHomeDashboard();
+      cycleCard.click();
+      equal(document.getElementById('home-tab').classList.contains('active'), true, 'Unassigned workout day click is safe');
+
+      appData.extraRoutinesByDate[today] = ['two'];
+      renderHomeDashboard();
+      cycleCard.click();
+      equal(title.textContent, 'Pull', 'Displayed extra routine opens from card');
+
+      results.textContent = `PASS: ${assertions} assertions`;
+      results.dataset.status = 'passed';
+    } catch (error) {
+      results.textContent = `FAIL: ${error.stack || error.message}`;
+      results.dataset.status = 'failed';
+      throw error;
+    }
+  </script>
+</body>
+</html>

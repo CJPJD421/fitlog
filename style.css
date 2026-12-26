@@ -1161,6 +1161,16 @@ body {
   cursor: default;
 }
 
+.gta-card-window.is-clickable {
+  cursor: pointer;
+}
+
+.home-cycle-routine-link:focus-visible,
+.gta-window-header[role="button"]:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+
 .gta-window-header {
   display: flex;
   align-items: center;

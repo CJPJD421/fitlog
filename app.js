@@ -686,6 +686,62 @@ function setupTabNavigation() {
   document.getElementById('card-nav-calendar')?.addEventListener('click', () => switchTab('calendar-tab'));
   document.getElementById('home-settings-btn')?.addEventListener('click', () => switchTab('settings-tab'));
   document.getElementById('home-push-pull-btn')?.addEventListener('click', () => switchTab('push-pull-tab'));
+
+  const cycleCard = document.getElementById('home-window-card');
+  if (!cycleCard) return;
+  const routinePreview = document.getElementById('home-routine-preview');
+  const previewStart = document.getElementById('home-routine-preview-start');
+  let previewReturnFocus = null;
+  const closeRoutinePreview = (restoreFocus = true) => {
+    routinePreview.classList.add('hidden');
+    if (restoreFocus && previewReturnFocus && previewReturnFocus.isConnected) previewReturnFocus.focus();
+  };
+  document.getElementById('home-routine-preview-back').addEventListener('click', () => closeRoutinePreview());
+  routinePreview.addEventListener('keydown', event => {
+    if (event.key === 'Escape') closeRoutinePreview();
+  });
+  previewStart.addEventListener('click', () => {
+    const routineId = previewStart.dataset.routineId;
+    if (!(appData.routines || []).some(routine => routine.id === routineId)) {
+      showToast('This routine is no longer available.');
+      return;
+    }
+    const previousWorkout = activeWorkout;
+    startWorkout(routineId);
+    if (activeWorkout && activeWorkout !== previousWorkout) closeRoutinePreview(false);
+  });
+  cycleCard.addEventListener('click', event => {
+    if (event.target.closest('.home-cycle-start-routine')) return;
+    const routines = getScheduleStatusForDate(getTodayDateStr()).routines;
+    const selected = event.target.closest('.home-cycle-routine-link');
+    let routine = selected && routines.find(item => item.id === selected.dataset.routineId);
+    if (!selected) {
+      const today = getTodayDateStr();
+      routine = routines.find(item => !(appData.workoutHistory || []).some(session =>
+        session.date === today &&
+        (session.routineId === item.id || (!session.routineId && session.routineName === item.name))
+      )) || routines[0];
+    }
+    if (!routine) return;
+
+    document.getElementById('home-routine-preview-title').textContent = routine.name;
+    document.getElementById('home-routine-preview-type').innerHTML = getRoutineTypeBadgeHtml(getRoutineType(routine));
+    const exercises = routine.exercises || [];
+    document.getElementById('home-routine-preview-exercises').innerHTML = exercises.length
+      ? exercises.map(item => `<li class="food-item"><span class="food-main">${escapeHtml(getExerciseById(item.exerciseId).name)}</span><span class="food-sub">${Number(item.targetSets) || 3} sets</span></li>`).join('')
+      : '<li class="section-desc">No exercises in this routine.</li>';
+    previewStart.dataset.routineId = routine.id;
+    previewReturnFocus = selected || cycleCard.querySelector('.gta-window-header');
+    routinePreview.classList.remove('hidden');
+    previewStart.focus();
+  });
+  cycleCard.addEventListener('keydown', event => {
+    if ((event.key === 'Enter' || event.key === ' ') &&
+        event.target.matches('.gta-window-header[role="button"], .home-cycle-routine-link')) {
+      event.preventDefault();
+      event.target.click();
+    }
+  });
 }
 
 function switchTab(targetTabId) {
@@ -819,6 +875,20 @@ function renderHomeDashboard() {
 
   const assignmentLabel = document.getElementById('home-cycle-assignment-label');
   const routinesContainer = document.getElementById('home-cycle-routines');
+  const cycleCard = document.getElementById('home-window-card');
+  const cycleHeader = cycleCard && cycleCard.querySelector('.gta-window-header');
+  if (cycleCard && cycleHeader) {
+    cycleCard.classList.toggle('is-clickable', scheduleStatus.routines.length > 0);
+    if (scheduleStatus.routines.length) {
+      cycleHeader.setAttribute('role', 'button');
+      cycleHeader.setAttribute('tabindex', '0');
+      cycleHeader.setAttribute('aria-label', 'Open a scheduled routine');
+    } else {
+      cycleHeader.removeAttribute('role');
+      cycleHeader.removeAttribute('tabindex');
+      cycleHeader.removeAttribute('aria-label');
+    }
+  }
   if (assignmentLabel && routinesContainer) {
     assignmentLabel.textContent = scheduleStatus.routines.length
       ? 'Scheduled routines'
@@ -826,7 +896,7 @@ function renderHomeDashboard() {
     routinesContainer.innerHTML = scheduleStatus.routines.map(routine => {
       const routineType = getRoutineType(routine);
       return `<span class="home-cycle-routine-item routine-type-${routineType}">
-        <span class="routine-type-pill routine-type-${routineType}"><span class="routine-type-dot"></span>${escapeHtml(routine.name)}</span>
+        <span class="routine-type-pill routine-type-${routineType} home-cycle-routine-link" role="button" tabindex="0" data-routine-id="${escapeHtml(routine.id)}" aria-label="Open ${escapeHtml(routine.name)}"><span class="routine-type-dot"></span>${escapeHtml(routine.name)}</span>
         <button type="button" class="btn btn-xs btn-outline home-cycle-start-routine" data-routine-id="${escapeHtml(routine.id)}" aria-label="Start ${escapeHtml(routine.name)}">Start</button>
       </span>`;
     }).join('');
