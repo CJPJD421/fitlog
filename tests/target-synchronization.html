@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Target synchronization tests</title></head>
+<body>
+  <pre id="results">Running...</pre>
+  <div hidden>
+    <form id="calculator-form">
+      <input id="calc-weight" value="180"><input id="calc-height" value="70"><input id="calc-age" value="30">
+      <select id="calc-sex"><option value="male">male</option></select>
+      <select id="calc-activity-mode"><option value="calendar">calendar</option><option value="manual">manual</option></select>
+      <select id="calc-activity"><option value="1.55">1.55</option></select>
+      <input type="radio" name="calorie-distribution" value="flat">
+      <input type="radio" name="calorie-distribution" value="cycle_adjusted" checked>
+    </form>
+    <div id="calc-manual-activity-group"></div><div id="cycle-calorie-mode-group"></div><div id="cycle-calorie-preview"></div>
+    <form id="targets-form">
+      <input id="target-calories"><input id="target-protein"><input id="target-carbs"><input id="target-fat">
+      <input type="checkbox" id="manual-macros-lock">
+    </form>
+    <form id="goal-plan-form">
+      <input id="goal-current-weight" value="180"><input id="goal-target-weight" value="170">
+      <input id="goal-timeframe-weeks" value="10"><select id="goal-weight-unit"><option value="lbs">lbs</option><option value="kg">kg</option></select>
+      <input type="checkbox" id="manual-goal-offset-toggle"><input id="manual-goal-offset" value="0">
+    </form>
+    <div id="manual-goal-offset-group"></div><span id="goal-plan-rate-preview"></span><span id="goal-plan-offset-preview"></span><p id="goal-plan-warning"></p>
+    <form id="weekly-checkin-form"><input id="checkin-weight"></form><span id="checkin-weight-unit-label"></span><button id="confirm-checkin-adjustment-btn"></button>
+    <select id="country-select"><option value="United States">United States</option></select><input id="usda-api-key">
+    <div id="home-nutrition-sub"></div>
+    <span id="cal-summary-text"></span><div id="cal-progress-bar"></div><span id="cal-status-text"></span>
+    <span id="protein-val-text"></span><div id="protein-progress-bar"></div><span id="protein-status-text"></span>
+    <span id="carbs-val-text"></span><div id="carbs-progress-bar"></div><span id="carbs-status-text"></span>
+    <span id="fat-val-text"></span><div id="fat-progress-bar"></div><span id="fat-status-text"></span>
+    <div id="selected-day-log"><div id="selected-log-date-title"></div><div id="selected-log-content"></div></div>
+    <div id="progress-report-modal"><div id="progress-report-title"></div><div id="progress-report-body"></div></div>
+  </div>
+  <script>
+    const originalDocumentAddEventListener = document.addEventListener;
+    const originalWindowAddEventListener = window.addEventListener;
+    document.addEventListener = () => {};
+    window.addEventListener = () => {};
+  </script>
+  <script src="../app.js"></script>
+  <script>
+    document.addEventListener = originalDocumentAddEventListener;
+    window.addEventListener = originalWindowAddEventListener;
+    const results = document.getElementById('results');
+    let assertions = 0;
+    function equal(actual, expected, description) {
+      assertions++;
+      if (actual !== expected) throw new Error(`${description}: expected ${expected}, got ${actual}`);
+    }
+    function close(actual, expected, tolerance, description) {
+      assertions++;
+      if (Math.abs(actual - expected) > tolerance) throw new Error(`${description}: expected ${expected}, got ${actual}`);
+    }
+    try {
+      appData = JSON.parse(JSON.stringify(defaultData));
+      appData.schedule = normalizeScheduleData({ ...appData.schedule, startDate: '2025-01-01', pattern: ['workout', 'rest'] });
+      appData.profile.currentWeightLbs = 180;
+      appData.caloriePlan = normalizeCaloriePlan({
+        active: true, manualMacrosLocked: false, activityMode: 'calendar', dailyTargetMode: 'cycle_adjusted',
+        currentWeightLbs: 180, goalWeightLbs: 170, timeframeWeeks: 10,
+        bmr: { weightLbs: 180, heightInches: 70, age: 30, sex: 'male', manualActivityMultiplier: 1.55 }
+      });
+      saveData = () => {};
+      renderAll = () => {};
+      setupProfileSettings = () => {};
+      setupPushPullTracker = () => {};
+      renderWaterTracker = () => {};
+      showToast = message => { document.getElementById('results').dataset.toast = message; };
+      setupFormsAndCalculators();
+      currentDateStr = '2025-01-01';
+      const workout = getDailyTargets('2025-01-01');
+      const rest = getDailyTargets('2025-01-02');
+      equal(workout.calories > rest.calories, true, 'Cycle-adjusted workout calories exceed rest');
+      for (const [label, target] of [['workout', workout], ['rest', rest]]) {
+        close(target.protein * 4 + target.carbs * 4 + target.fat * 9, target.calories, 0.021, `${label} macros match calories`);
+        close(target.protein * 4 / target.calories, 0.25, 0.0001, `${label} protein split`);
+        close(target.carbs * 4 / target.calories, 0.50, 0.0001, `${label} carb split`);
+        close(target.fat * 9 / target.calories, 0.25, 0.0001, `${label} fat split`);
+        close(target.microsGoals.fiber, target.calories * 0.014, 1e-9, `${label} fiber goal`);
+        close(target.microsGoals.saturatedFat, target.calories / 90, 1e-9, `${label} saturated-fat limit`);
+      }
+      equal(workout.protein > rest.protein && workout.carbs > rest.carbs && workout.fat > rest.fat, true, 'Every macro scales with calories');
+      for (let calories = 500; calories <= 10000; calories++) {
+        const macros = calculateMacrosFromCalories(calories);
+        if (Math.abs(macros.protein * 4 + macros.carbs * 4 + macros.fat * 9 - calories) > 0.021) {
+          throw new Error(`Macro rounding exceeds tolerance at ${calories} kcal`);
+        }
+      }
+      assertions++;
+      appData.logs['2025-01-01'] = [{ name: 'Food', calories: 100, protein: 10, carbs: 10, fat: 1, micros: { fiber: 7, vitaminC: 45 } }];
+      appData.logs['2025-01-02'] = [{ name: 'Food', calories: 100, protein: 10, carbs: 10, fat: 1 }];
+      renderDashboard();
+      renderHomeDashboard();
+      equal(document.getElementById('cal-summary-text').textContent, `100 / ${workout.calories} kcal`, 'Nutrition uses workout calories');
+      equal(document.getElementById('protein-val-text').textContent, `10 / ${workout.protein}g`, 'Nutrition uses workout macros');
+      equal(document.getElementById('home-nutrition-sub').textContent.includes(workout.calories.toLocaleString()), true, 'Home uses same calorie target');
+      showDayLog('2025-01-02');
+      const dayText = document.getElementById('selected-log-content').textContent;
+      equal(dayText.includes(`100 / ${rest.calories} kcal`), true, 'Calendar uses selected-day calories');
+      equal(dayText.includes(`/ ${rest.protein}g`), true, 'Calendar uses selected-day macros');
+      equal(dayText.includes(`${formatReportNumber(rest.microsGoals.fiber, 2)} g • 0% goal`), true, 'Calendar uses selected-day fiber goal');
+      const dailyMicros = renderMicrosBreakdown({ vitaminC: 45, fiber: 7 }, workout.microsGoals);
+      equal(dailyMicros.includes('45 / 90 mg • 50% DV'), true, 'Vitamin DV remains fixed');
+      equal(dailyMicros.includes(`${formatReportNumber(workout.microsGoals.saturatedFat, 2)} g • 0% goal`), true, 'Saturated fat uses a goal rather than FDA DV');
+      const report = getProgressReportPeriod('weekly', '2025-01-05');
+      const stats = calculateProgressReport(report);
+      close(stats.averageMacroTargets.protein, (workout.protein + rest.protein) / 2, 1e-9, 'Report target uses nutrition-logged dates');
+      close(stats.averageMicrosGoals.fiber, report.dates.reduce((sum, date) => sum + getDailyTargets(date).microsGoals.fiber, 0) / 7, 1e-9, 'Report micronutrient goal averages every day');
+      renderProgressReport(report);
+      equal(document.getElementById('progress-report-body').textContent.includes(`Target avg: P ${formatReportNumber(stats.averageMacroTargets.protein, 2)}g`), true, 'Report displays calculated macro targets');
+      const month = getProgressReportPeriod('monthly', '2025-02-01');
+      const monthStats = calculateProgressReport(month);
+      close(monthStats.averageMicrosGoals.saturatedFat, month.dates.reduce((sum, date) => sum + getDailyTargets(date).microsGoals.saturatedFat, 0) / 31, 1e-9, 'Monthly micronutrient target averages all dates');
+
+      appData.caloriePlan.dailyTargetMode = 'flat';
+      equal(getDailyTargets('2025-01-01').calories, getDailyTargets('2025-01-02').calories, 'Flat calories match across days');
+      equal(getDailyTargets('2025-01-01').protein, getDailyTargets('2025-01-02').protein, 'Flat macros match across days');
+      const oldCalories = getDailyTargets().calories;
+      document.getElementById('goal-target-weight').value = '160';
+      equal(getDailyTargets().calories, oldCalories, 'Unsaved Goal Plan edits do not change targets');
+      document.getElementById('goal-plan-form').requestSubmit();
+      equal(getDailyTargets().calories !== oldCalories, true, 'Saving Goal Plan immediately recalculates calories');
+      close(getDailyTargets().protein * 4 + getDailyTargets().carbs * 4 + getDailyTargets().fat * 9, getDailyTargets().calories, 0.021, 'Saved Goal Plan macros match calories');
+
+      document.getElementById('target-calories').value = '2200';
+      document.getElementById('target-calories').dispatchEvent(new Event('input'));
+      equal(document.getElementById('manual-macros-lock').checked, false, 'Calories alone do not lock macros');
+      document.getElementById('targets-form').requestSubmit();
+      equal(getDailyTargets().calories, 2200, 'Manual calorie override applied');
+      close(getDailyTargets().protein * 4 + getDailyTargets().carbs * 4 + getDailyTargets().fat * 9, 2200, 0.021, 'Manual calories alone recalculate macros');
+      close(getDailyTargets().microsGoals.fiber, 30.8, 1e-9, 'Manual calories update fiber goal');
+      document.getElementById('target-protein').value = '140';
+      document.getElementById('target-protein').dispatchEvent(new Event('input'));
+      document.getElementById('target-carbs').value = '200';
+      document.getElementById('target-fat').value = '60';
+      document.getElementById('targets-form').requestSubmit();
+      equal(appData.caloriePlan.manualMacrosLocked, true, 'Explicit macro edit locks grams');
+      document.getElementById('target-calories').value = '2300';
+      document.getElementById('target-calories').dispatchEvent(new Event('input'));
+      document.getElementById('targets-form').requestSubmit();
+      equal(getDailyTargets().protein, 140, 'A later calorie-only edit preserves locked macros');
+      document.getElementById('goal-plan-form').requestSubmit();
+      equal(appData.caloriePlan.active, true, 'Goal Plan reactivates valid calculator profile');
+      equal(getDailyTargets().protein, 140, 'Goal Plan preserves locked manual protein');
+      equal(getDailyTargets().carbs, 200, 'Goal Plan preserves locked manual carbs');
+      equal(getDailyTargets().fat, 60, 'Goal Plan preserves locked manual fat');
+      document.getElementById('manual-macros-lock').checked = false;
+      document.getElementById('manual-macros-lock').dispatchEvent(new Event('change'));
+      document.getElementById('targets-form').requestSubmit();
+      document.getElementById('goal-plan-form').requestSubmit();
+      equal(appData.caloriePlan.manualMacrosLocked, false, 'Manual macro lock can be removed');
+      close(getDailyTargets().protein * 4 + getDailyTargets().carbs * 4 + getDailyTargets().fat * 9, getDailyTargets().calories, 0.021, 'Unlocked Goal Plan restores automatic macros');
+      appData.caloriePlan.active = true;
+      appData.caloriePlan.bmr = null;
+      appData.targets.calories = 2100;
+      document.getElementById('goal-plan-form').requestSubmit();
+      equal(appData.caloriePlan.active, false, 'Missing calculator profile does not activate Goal Plan');
+      equal(getDailyTargets().calories, 2100, 'Missing calculator profile preserves manual calories');
+      equal(document.getElementById('results').dataset.toast.includes('calorie calculator'), true, 'Missing calculator profile is explained');
+      document.getElementById('calculator-form').requestSubmit();
+      equal(appData.caloriePlan.dailyTargetMode, 'cycle_adjusted', 'Calculator saves cycle-adjusted selection');
+      equal(getDailyTargets('2025-01-01').calories > getDailyTargets('2025-01-02').calories, true, 'Saved cycle adjustment affects date targets');
+      document.querySelector('input[name="calorie-distribution"][value="flat"]').checked = true;
+      equal(appData.caloriePlan.dailyTargetMode, 'cycle_adjusted', 'Unsaved distribution selection does not apply');
+      document.getElementById('calculator-form').requestSubmit();
+      equal(getDailyTargets('2025-01-01').calories, getDailyTargets('2025-01-02').calories, 'Saved flat distribution synchronizes days');
+      equal(normalizeCaloriePlan({ active: false }).manualMacrosLocked, true, 'Legacy manual targets remain locked');
+      equal(normalizeCaloriePlan({ active: true }).manualMacrosLocked, false, 'Legacy active plans use automatic macros');
+      results.textContent = `PASS: ${assertions} assertions`;
+      results.dataset.status = 'passed';
+    } catch (error) {
+      results.textContent = `FAIL: ${error.stack || error.message}`;
+      results.dataset.status = 'failed';
+      throw error;
+    }
+  </script>
+</body>
+</html>

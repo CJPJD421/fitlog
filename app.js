@@ -31,6 +31,7 @@ const defaultData = {
   extraRoutinesByDate: {},
   caloriePlan: {
     active: false,
+    manualMacrosLocked: false,
     activityMode: 'manual',
     dailyTargetMode: 'flat',
     weightUnit: 'lbs',
@@ -266,6 +267,8 @@ function normalizeCaloriePlan(data) {
     : null;
   return {
     active: plan.active === true,
+    manualMacrosLocked: typeof plan.manualMacrosLocked === 'boolean'
+      ? plan.manualMacrosLocked : plan.active !== true,
     activityMode: plan.activityMode === 'calendar' ? 'calendar' : 'manual',
     dailyTargetMode: plan.dailyTargetMode === 'cycle_adjusted' ? 'cycle_adjusted' : 'flat',
     weightUnit: plan.weightUnit === 'kg' ? 'kg' : 'lbs',
@@ -863,7 +866,7 @@ function renderHomeDashboard() {
   let totalCal = 0;
   logs.forEach(item => { totalCal += Number(item.calories) || 0; });
 
-  const targetCal = getDailyCalorieTarget(currentDateStr);
+  const targetCal = getDailyTargets(currentDateStr).calories;
   const nutSubEl = document.getElementById('home-nutrition-sub');
   if (nutSubEl) nutSubEl.textContent = `${Math.round(totalCal).toLocaleString()} / ${targetCal.toLocaleString()} kcal`;
 
@@ -1262,7 +1265,7 @@ function saveTodaysWeight(weight, unit, persist = true) {
   appData.caloriePlan.weightEntries[today] = { weight: numericWeight, unit, weightLbs };
   if (appData.caloriePlan.bmr) appData.caloriePlan.bmr.weightLbs = weightLbs;
   appData.targets.calories = getDailyCalorieTarget(currentDateStr);
-  if (appData.caloriePlan.active) syncMacroTargetsToCalories(appData.targets.calories, weightLbs);
+  if (appData.caloriePlan.active) syncMacroTargetsToCalories(appData.targets.calories);
   if (persist) saveData();
   return true;
 }
@@ -1348,28 +1351,34 @@ function getDailyCalorieTarget(dateStr = currentDateStr) {
   return breakdown ? breakdown.calories : Number(appData.targets.calories) || 2000;
 }
 
-function calculateMacrosFromCalories(targetCalories, weightLbs) {
+function calculateMacrosFromCalories(targetCalories) {
   const calories = Number(targetCalories);
-  const planWeight = Number(weightLbs);
-  const currentWeight = Number.isFinite(planWeight) && planWeight > 0
-    ? planWeight
-    : Number(getCurrentGoalWeightLbs()) ||
-      Number(appData.caloriePlan.bmr && appData.caloriePlan.bmr.weightLbs) ||
-      Number(appData.caloriePlan.currentWeightLbs) ||
-      0;
-  const existingProtein = Number(appData.targets && appData.targets.protein);
-  const proteinBasis = currentWeight > 0
-    ? Math.round(currentWeight)
-    : Number.isFinite(existingProtein) && existingProtein >= 0 ? existingProtein : 150;
-  const maxProteinByCal = Math.round((calories * 0.35) / 4);
-  const protein = Math.min(proteinBasis, maxProteinByCal);
-  const fat = Math.round((calories * 0.25) / 9);
-  const carbs = Math.max(20, Math.round((calories - protein * 4 - fat * 9) / 4));
+  const protein = Math.round(calories * 0.25 / 4 * 100) / 100;
+  const fat = Math.round(calories * 0.25 / 9 * 100) / 100;
+  const carbs = Math.round((calories - protein * 4 - fat * 9) / 4 * 100) / 100;
   return { protein, carbs, fat };
 }
 
-function syncMacroTargetsToCalories(targetCalories, weightLbs) {
-  Object.assign(appData.targets, calculateMacrosFromCalories(targetCalories, weightLbs));
+function getDailyTargets(dateStr = currentDateStr) {
+  const calories = getDailyCalorieTarget(dateStr);
+  const macros = !appData.caloriePlan.manualMacrosLocked
+    ? calculateMacrosFromCalories(calories)
+    : {
+        protein: Number(appData.targets.protein) || 0,
+        carbs: Number(appData.targets.carbs) || 0,
+        fat: Number(appData.targets.fat) || 0
+      };
+  return {
+    calories,
+    ...macros,
+    microsGoals: { fiber: calories * 0.014, saturatedFat: calories * 0.1 / 9 }
+  };
+}
+
+function syncMacroTargetsToCalories(targetCalories) {
+  if (!appData.caloriePlan.manualMacrosLocked) {
+    Object.assign(appData.targets, calculateMacrosFromCalories(targetCalories));
+  }
 }
 
 function updateCycleCaloriePreview() {
@@ -1696,19 +1705,21 @@ function extractUsdaMicros(nutrients) {
   return result;
 }
 
-function renderMicrosBreakdown(micros) {
+function renderMicrosBreakdown(micros, goals = getDailyTargets().microsGoals) {
   const values = normalizeMicros(micros);
   const format = value => new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value);
   return Object.entries(MICRO_NUTRIENTS).map(([group, nutrients]) => `
     <section class="micros-group"><h4>${group}</h4>
       ${Object.entries(nutrients).map(([key, [label, unit, dv]]) => {
         const value = values[key] || 0;
-        const percentage = dv ? Math.round(value / dv * 100) : null;
-        return `<div class="micros-row"><div class="micros-label"><span>${label}</span><span>${format(value)}${dv ? ` / ${format(dv)}` : ''} ${unit} • ${dv ? `${percentage}% DV` : 'No DV'}</span></div>
-          ${dv ? `<div class="progress-bar-bg small"><div class="progress-bar-fill cal-fill" style="width:${Math.min(100, percentage)}%"></div></div>` : ''}</div>`;
+        const isGoal = Object.prototype.hasOwnProperty.call(goals, key);
+        const target = isGoal ? goals[key] : dv;
+        const percentage = target ? Math.round(value / target * 100) : null;
+        return `<div class="micros-row"><div class="micros-label"><span>${label}</span><span>${format(value)}${target ? ` / ${format(target)}` : ''} ${unit} • ${target ? `${percentage}% ${isGoal ? 'goal' : 'DV'}` : 'No DV'}</span></div>
+          ${target ? `<div class="progress-bar-bg small"><div class="progress-bar-fill cal-fill" style="width:${Math.min(100, percentage)}%"></div></div>` : ''}</div>`;
       }).join('')}
     </section>`).join('') +
-    '<p class="section-desc">U.S. Daily Values for adults and children 4+. Missing nutrient data is counted as zero; OFF packaged items only include micronutrients listed on the label unless supplemented by USDA.</p>';
+    '<p class="section-desc">Fiber and saturated fat use calorie-based daily goals (14 g per 1,000 kcal and 10% of calories). Other values use U.S. Daily Values for adults and children 4+. Missing nutrient data is counted as zero; OFF packaged items only include micronutrients listed on the label unless supplemented by USDA.</p>';
 }
 
 function renderMicrosSourceBadge(item) {
@@ -1738,7 +1749,7 @@ function setupMicrosControls() {
     document.getElementById('micros-modal-content').innerHTML =
       (sources.length ? `<p class="section-desc">Micronutrient sources: ${sources.map(item =>
         `${escapeHtml(item.name)} ${renderMicrosSourceBadge(item)}`).join(', ')}</p>` : '') +
-      renderMicrosBreakdown(getDatesMicros([currentDateStr]));
+      renderMicrosBreakdown(getDatesMicros([currentDateStr]), getDailyTargets(currentDateStr).microsGoals);
     modal.classList.remove('hidden');
     document.getElementById('close-micros-btn').focus();
   };
@@ -2035,9 +2046,8 @@ function renderWaterTracker(targetId, dateStr, editable) {
 
 function renderDashboard() {
   const logs = appData.logs[currentDateStr] || [];
-  const targets = appData.targets;
-  const calorieTarget = getDailyCalorieTarget(currentDateStr);
-  if (appData.caloriePlan.active) syncMacroTargetsToCalories(calorieTarget);
+  const targets = getDailyTargets(currentDateStr);
+  const calorieTarget = targets.calories;
 
   let totalCal = 0;
   let totalProtein = 0;
@@ -2089,16 +2099,16 @@ function updateMacroProgress(macroName, val, target, unit) {
   const statusText = document.getElementById(`${macroName}-status-text`);
 
   valText.textContent = `${val} / ${target}${unit}`;
-  const pct = Math.min(Math.round((val / target) * 100), 100);
+  const pct = target > 0 ? Math.min(Math.round((val / target) * 100), 100) : (val > 0 ? 100 : 0);
   progressBar.style.width = `${pct}%`;
 
   if (val > target) {
     progressBar.classList.add('exceeded-fill');
-    statusText.textContent = `${(val - target).toFixed(1)}${unit} over`;
+    statusText.textContent = `${formatReportNumber(val - target, 2)}${unit} over`;
     statusText.style.color = 'var(--danger)';
   } else {
     progressBar.classList.remove('exceeded-fill');
-    statusText.textContent = `${(target - val).toFixed(1)}${unit} left`;
+    statusText.textContent = `${formatReportNumber(target - val, 2)}${unit} left`;
     statusText.style.color = 'var(--text-muted)';
   }
 }
@@ -2373,10 +2383,14 @@ function renderFavoritesList() {
 
 function renderSettingsInputs() {
   // Target manual inputs
-  document.getElementById('target-calories').value = getDailyCalorieTarget(currentDateStr);
-  document.getElementById('target-protein').value = appData.targets.protein;
-  document.getElementById('target-carbs').value = appData.targets.carbs;
-  document.getElementById('target-fat').value = appData.targets.fat;
+  const targets = getDailyTargets(currentDateStr);
+  document.getElementById('target-calories').value = targets.calories;
+  document.getElementById('target-protein').value = targets.protein;
+  document.getElementById('target-carbs').value = targets.carbs;
+  document.getElementById('target-fat').value = targets.fat;
+  document.getElementById('manual-macros-lock').checked = appData.caloriePlan.manualMacrosLocked === true;
+  document.getElementById('micronutrient-target-preview').textContent =
+    `Daily goals: fiber ${formatReportNumber(targets.microsGoals.fiber, 2)} g; saturated fat limit ${formatReportNumber(targets.microsGoals.saturatedFat, 2)} g. Vitamins and minerals use FDA Daily Values.`;
 
   // Preferences
   document.getElementById('country-select').value = appData.settings.country || 'United States';
@@ -2587,7 +2601,11 @@ function setupFormsAndCalculators() {
     };
     plan.active = true;
     const targetCal = getDailyCalorieTarget(currentDateStr);
-    const macros = calculateMacrosFromCalories(targetCal, currentWeightLbs);
+    const macros = plan.manualMacrosLocked ? {
+      protein: appData.targets.protein,
+      carbs: appData.targets.carbs,
+      fat: appData.targets.fat
+    } : calculateMacrosFromCalories(targetCal);
 
     // Save calculated targets
     appData.targets = {
@@ -2602,31 +2620,32 @@ function setupFormsAndCalculators() {
 
   // Manual Overrides Form
   const targetsForm = document.getElementById('targets-form');
-  let manualCaloriesChanged = false;
-  let manualMacroInputsEdited = false;
   const manualCaloriesInput = document.getElementById('target-calories');
+  const manualMacrosLock = document.getElementById('manual-macros-lock');
   const manualMacroInputs = ['target-protein', 'target-carbs', 'target-fat']
     .map(id => document.getElementById(id));
-  manualCaloriesInput.addEventListener('input', () => {
-    manualCaloriesChanged = true;
-    if (manualMacroInputsEdited) return;
+  const previewAutomaticMacros = () => {
+    if (manualMacrosLock.checked) return;
     const calories = Number(manualCaloriesInput.value);
     if (!Number.isFinite(calories) || calories <= 0) return;
     const macros = calculateMacrosFromCalories(calories);
     document.getElementById('target-protein').value = macros.protein;
     document.getElementById('target-carbs').value = macros.carbs;
     document.getElementById('target-fat').value = macros.fat;
-  });
+  };
+  manualCaloriesInput.addEventListener('input', previewAutomaticMacros);
+  manualMacrosLock.addEventListener('change', previewAutomaticMacros);
   manualMacroInputs.forEach(input => {
     input.addEventListener('input', () => {
-      manualMacroInputsEdited = true;
+      manualMacrosLock.checked = true;
     });
   });
   targetsForm.addEventListener('submit', (e) => {
     e.preventDefault();
     appData.caloriePlan.active = false;
+    appData.caloriePlan.manualMacrosLocked = manualMacrosLock.checked;
     appData.targets.calories = Number(manualCaloriesInput.value) || 2000;
-    if (manualCaloriesChanged && !manualMacroInputsEdited) {
+    if (!manualMacrosLock.checked) {
       syncMacroTargetsToCalories(appData.targets.calories);
     } else {
       appData.targets.protein = Number(document.getElementById('target-protein').value);
@@ -2635,8 +2654,6 @@ function setupFormsAndCalculators() {
     }
 
     saveData();
-    manualCaloriesChanged = false;
-    manualMacroInputsEdited = false;
     renderAll();
     showToast('Custom macro goals saved');
   });
@@ -2726,11 +2743,13 @@ function setupCaloriePlanControls() {
     plan.useManualGoalOffset = document.getElementById('manual-goal-offset-toggle').checked;
     plan.manualGoalOffset = Number(document.getElementById('manual-goal-offset').value) || 0;
     if (plan.bmr) plan.bmr.weightLbs = plan.currentWeightLbs;
+    const canActivatePlan = calculateBmr(plan.bmr) !== null;
+    plan.active = canActivatePlan;
     appData.targets.calories = getDailyCalorieTarget(currentDateStr);
-    if (plan.active) syncMacroTargetsToCalories(appData.targets.calories, plan.currentWeightLbs);
+    if (plan.active) syncMacroTargetsToCalories(appData.targets.calories);
     saveData();
     renderAll();
-    showToast('Goal Plan saved');
+    showToast(canActivatePlan ? 'Goal Plan saved' : 'Goal Plan saved. Complete the calorie calculator to activate it.');
   });
 
   document.getElementById('weekly-checkin-form').addEventListener('submit', event => {
@@ -7393,6 +7412,9 @@ function calculateProgressReport(report) {
   let totalProtein = 0;
   let totalCarbs = 0;
   let totalFat = 0;
+  const allMacroTargets = { protein: 0, carbs: 0, fat: 0 };
+  const loggedMacroTargets = { protein: 0, carbs: 0, fat: 0 };
+  const totalMicrosGoals = { fiber: 0, saturatedFat: 0 };
   let loggedNutritionDays = 0;
   let daysWithinCalorieTarget = 0;
   dates.forEach(date => {
@@ -7404,15 +7426,18 @@ function calculateProgressReport(report) {
       fat: totals.fat + (Number(item.fat) || 0)
     }), { calories: 0, protein: 0, carbs: 0, fat: 0 });
     totalCalories += dayTotals.calories;
-    const dailyTarget = getDailyCalorieTarget(date);
-    totalTargetCalories += dailyTarget;
+    const dailyTargets = getDailyTargets(date);
+    totalTargetCalories += dailyTargets.calories;
+    Object.keys(allMacroTargets).forEach(key => { allMacroTargets[key] += dailyTargets[key]; });
+    Object.keys(totalMicrosGoals).forEach(key => { totalMicrosGoals[key] += dailyTargets.microsGoals[key]; });
     if (nutrition.length > 0) {
       loggedNutritionDays++;
-      totalTargetCaloriesOnLoggedDays += dailyTarget;
+      totalTargetCaloriesOnLoggedDays += dailyTargets.calories;
+      Object.keys(loggedMacroTargets).forEach(key => { loggedMacroTargets[key] += dailyTargets[key]; });
       totalProtein += dayTotals.protein;
       totalCarbs += dayTotals.carbs;
       totalFat += dayTotals.fat;
-      if (Math.abs(dayTotals.calories - dailyTarget) <= 150) daysWithinCalorieTarget++;
+      if (Math.abs(dayTotals.calories - dailyTargets.calories) <= 150) daysWithinCalorieTarget++;
     }
   });
 
@@ -7464,6 +7489,12 @@ function calculateProgressReport(report) {
     averageProtein: loggedNutritionDays ? totalProtein / loggedNutritionDays : null,
     averageCarbs: loggedNutritionDays ? totalCarbs / loggedNutritionDays : null,
     averageFat: loggedNutritionDays ? totalFat / loggedNutritionDays : null,
+    averageMacroTargets: Object.fromEntries(Object.keys(allMacroTargets).map(key => [
+      key, loggedNutritionDays ? loggedMacroTargets[key] / loggedNutritionDays : (dates.length ? allMacroTargets[key] / dates.length : 0)
+    ])),
+    averageMicrosGoals: Object.fromEntries(Object.keys(totalMicrosGoals).map(key => [
+      key, dates.length ? totalMicrosGoals[key] / dates.length : 0
+    ])),
     weightEntries,
     weightPace,
     goalMetrics,
@@ -7640,13 +7671,13 @@ function renderProgressReport(report) {
     <section class="progress-report-section">
       <h3>Nutrition &amp; Calories</h3>
       <div class="progress-report-stat-grid">
-        ${renderReportStat('Avg calories / target', stats.loggedNutritionDays ? `${formatReportNumber(stats.averageCalories, 0)} / ${formatReportNumber(stats.averageTargetCalories, 0)} kcal` : 'No nutrition logs', stats.loggedNutritionDays ? `${stats.averageCalories - stats.averageTargetCalories >= 0 ? '+' : ''}${formatReportNumber(stats.averageCalories - stats.averageTargetCalories, 0)} kcal on logged days` : '')}
+        ${renderReportStat('Avg calories / target', stats.loggedNutritionDays ? `${formatReportNumber(stats.averageCalories, 0)} / ${formatReportNumber(stats.averageTargetCalories, 2)} kcal` : 'No nutrition logs', stats.loggedNutritionDays ? `${stats.averageCalories - stats.averageTargetCalories >= 0 ? '+' : ''}${formatReportNumber(stats.averageCalories - stats.averageTargetCalories, 0)} kcal on logged days` : '')}
         ${renderReportStat('Nutrition days logged', `${stats.loggedNutritionDays} / ${stats.days}`, `${stats.daysWithinCalorieTarget} logged days within ±150 kcal`)}
-        ${renderReportStat('Average macros', stats.loggedNutritionDays ? `P ${formatReportNumber(stats.averageProtein, 0)}g • C ${formatReportNumber(stats.averageCarbs, 0)}g • F ${formatReportNumber(stats.averageFat, 0)}g` : '—', 'Per nutrition-logged day')}
+        ${renderReportStat('Average macros', stats.loggedNutritionDays ? `P ${formatReportNumber(stats.averageProtein, 0)}g • C ${formatReportNumber(stats.averageCarbs, 0)}g • F ${formatReportNumber(stats.averageFat, 0)}g` : '—', `Target avg: P ${formatReportNumber(stats.averageMacroTargets.protein, 2)}g • C ${formatReportNumber(stats.averageMacroTargets.carbs, 2)}g • F ${formatReportNumber(stats.averageMacroTargets.fat, 2)}g ${stats.loggedNutritionDays ? 'per nutrition-logged day' : 'per day'}`)}
       </div>
       <details class="micros-details"><summary>Avg Daily Micronutrients</summary>
         <p class="section-desc">Average across all ${stats.days} days in this period.</p>
-        ${renderMicrosBreakdown(scaleMicros(getDatesMicros(report.dates), stats.days ? 1 / stats.days : 0))}
+        ${renderMicrosBreakdown(scaleMicros(getDatesMicros(report.dates), stats.days ? 1 / stats.days : 0), stats.averageMicrosGoals)}
       </details>
     </section>
 
@@ -8029,7 +8060,7 @@ function showDayLog(dateKey) {
 
   if (dayLogs.length > 0) {
     let totalCal = 0, totalP = 0, totalC = 0, totalF = 0;
-    const dayCalorieTarget = getDailyCalorieTarget(dateKey);
+    const dayTargets = getDailyTargets(dateKey);
     dayLogs.forEach(item => {
       totalCal += Number(item.calories) || 0;
       totalP += Number(item.protein) || 0;
@@ -8040,14 +8071,14 @@ function showDayLog(dateKey) {
     nutHtml += `
       <div class="card" style="background: #09090b; padding: 12px; margin-bottom: 8px;">
         <div style="font-size: 0.9rem; font-weight: 700; margin-bottom: 6px;">
-          ${Math.round(totalCal)} / ${dayCalorieTarget} kcal
+          ${Math.round(totalCal)} / ${dayTargets.calories} kcal
         </div>
         <div style="font-size: 0.78rem; color: var(--text-muted); display: flex; gap: 12px; flex-wrap: wrap;">
-          <span>Protein: <strong style="color: var(--macro-protein);">${Math.round(totalP)}g</strong> / ${appData.targets.protein}g</span>
-          <span>Carbs: <strong style="color: var(--macro-carbs);">${Math.round(totalC)}g</strong> / ${appData.targets.carbs}g</span>
-          <span>Fat: <strong style="color: var(--macro-fat);">${Math.round(totalF)}g</strong> / ${appData.targets.fat}g</span>
+          <span>Protein: <strong style="color: var(--macro-protein);">${Math.round(totalP)}g</strong> / ${dayTargets.protein}g</span>
+          <span>Carbs: <strong style="color: var(--macro-carbs);">${Math.round(totalC)}g</strong> / ${dayTargets.carbs}g</span>
+          <span>Fat: <strong style="color: var(--macro-fat);">${Math.round(totalF)}g</strong> / ${dayTargets.fat}g</span>
         </div>
-        <details class="micros-details"><summary>Micronutrients</summary>${renderMicrosBreakdown(getDatesMicros([dateKey]))}</details>
+        <details class="micros-details"><summary>Micronutrients</summary>${renderMicrosBreakdown(getDatesMicros([dateKey]), dayTargets.microsGoals)}</details>
       </div>
       <div class="food-list">
         ${dayLogs.map(item => `
